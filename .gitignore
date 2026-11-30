@@ -1,0 +1,26 @@
+# Build and packaging output
+build/
+dist/
+.toolchain/
+
+# Local configuration that must never be committed
+local.properties
+*.local
+
+# Editor / OS noise
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+
+# Runtime artefacts created by the WebUI backend
+module/webroot/preview.*
+module/webroot/pv/
+module/log/
+module/run/

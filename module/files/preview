@@ -1,0 +1,97 @@
+#!/system/bin/sh
+# =============================================================================
+#  BootOverlay preview
+#
+#  Plays the configured overlay once on an already booted phone so a new
+#  animation or a config change can be checked without rebooting.
+#
+#  usage: su -c 'sh /data/adb/modules/bootoverlay/files/preview [milliseconds]'
+#
+#  The overlay appears on top of everything (including the launcher) for the
+#  requested duration, then removes itself. Log lines are appended to the
+#  normal module log.
+# =============================================================================
+
+MODDIR=${BOOTOVERLAY_DIR:-}
+if [ -z "$MODDIR" ]; then
+    SCRIPT_DIR=$(CDPATH= cd "${0%/*}" 2>/dev/null && pwd)
+    MODDIR=${SCRIPT_DIR%/*}
+fi
+[ -n "$MODDIR" ] || MODDIR=/data/adb/modules/bootoverlay
+CONFIG="$MODDIR/config/overlay.conf"
+RUNTIME="$MODDIR/files/runtime/overlay.jar"
+LOG=${BOOTOVERLAY_LOG:-$MODDIR/log/bootoverlay.log}
+PREVIEW_MS=${1:-8000}
+PIDFILE="$MODDIR/run/preview.pid"
+TMPCONF="$MODDIR/run/preview.conf"
+
+log() {
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] preview: $*" | tee -a "$LOG"
+}
+
+case "$PREVIEW_MS" in
+    ''|*[!0-9]*) PREVIEW_MS=8000 ;;
+esac
+[ "$PREVIEW_MS" -ge 500 ] || PREVIEW_MS=8000
+[ "$PREVIEW_MS" -le 120000 ] || PREVIEW_MS=120000
+
+[ -r "$RUNTIME" ] || { echo "runtime missing: $RUNTIME" >&2; exit 1; }
+[ -r "$CONFIG" ] || { echo "config missing: $CONFIG" >&2; exit 1; }
+
+# Stop a previous preview run, if any.
+if [ -r "$PIDFILE" ]; then
+    old_pid=$(cat "$PIDFILE" 2>/dev/null)
+    case "$old_pid" in
+        ''|*[!0-9]*) ;;
+        *)
+            if [ -r "/proc/$old_pid/cmdline" ]; then
+                kill -9 "$old_pid" 2>/dev/null
+            fi
+            ;;
+    esac
+fi
+
+mkdir -p "$MODDIR/run" 2>/dev/null
+cp -f "$CONFIG" "$TMPCONF" 2>/dev/null || exit 1
+{
+    echo ""
+    echo "# added by files/preview"
+    echo "after_boot=time"
+    echo "after_boot_ms=$PREVIEW_MS"
+    echo "max_duration_ms=$((PREVIEW_MS + 5000))"
+} >> "$TMPCONF"
+
+abilist=$(/system/bin/getprop ro.product.cpu.abilist 2>/dev/null)
+[ -n "$abilist" ] || abilist=$(/system/bin/getprop ro.product.cpu.abi 2>/dev/null)
+abi=${abilist%%,*}
+if [ -x /system/bin/app_process64 ] && { [ "$abi" = "arm64-v8a" ] || [ "$abi" = "x86_64" ]; }; then
+    APP=/system/bin/app_process64
+    LIBDIR=lib64
+else
+    APP=/system/bin/app_process32
+    [ -x "$APP" ] || APP=/system/bin/app_process
+    LIBDIR=lib
+fi
+
+DISPLAY_ID=$(/system/bin/dumpsys SurfaceFlinger --display-id 2>/dev/null \
+    | head -n 1 | cut -d' ' -f2)
+case "$DISPLAY_ID" in
+    ''|*[!0-9]*) DISPLAY_ID=0 ;;
+esac
+
+printf '%s' "$$" > "$PIDFILE" 2>/dev/null
+log "playing the overlay for ${PREVIEW_MS}ms (log: $LOG)"
+
+LD_LIBRARY_PATH="/system/$LIBDIR:/system/$LIBDIR/hw:/vendor/$LIBDIR:/vendor/$LIBDIR/egl:/vendor/$LIBDIR/hw"
+export LD_LIBRARY_PATH
+export ANDROID_ROOT=/system
+export ANDROID_DATA=/data
+export CLASSPATH="$RUNTIME"
+export NO_ADDR_COMPAT_LAYOUT_FIXUP=1
+
+exec "$APP" /system/bin --nice-name=bootoverlay.preview bootoverlay.Main \
+    --module "$MODDIR" \
+    --config "$TMPCONF" \
+    --log "$LOG" \
+    --display-id "$DISPLAY_ID" \
+    --preview

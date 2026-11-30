@@ -1,0 +1,709 @@
+#!/system/bin/sh
+# =============================================================================
+#  BootOverlay WebUI backend
+#
+#  Called by webroot/assets/app.js through the module manager's WebUI bridge
+#  (KernelSU / KernelSU Next / APatch: ksu.exec). Every command prints plain
+#  text or JSON on stdout; problems go to stderr with a non-zero exit code.
+#
+#  usage:
+#    webui json                        snapshot used by the UI
+#    webui set <key> <value>           validated single key write
+#    webui frames <dir>                JSON list of frames in media/<dir>
+#    webui media-info                  JSON list of directories with counts
+#    webui frame <path>                base64 of one image (fallback preview)
+#    webui preview-frame <path> [seq]  copy a frame into webroot and print its URL
+#    webui media-mkdir <name>          create media/<name>
+#    webui media-delete <path>         delete media/<dir> or one file
+#    webui upload-begin <dir> <name>   start a chunked upload
+#    webui upload-chunk <base64>       append a base64 chunk
+#    webui upload-end                  decode into media/<dir>/<name>
+#    webui upload-cancel               drop the pending upload
+#    webui preview [ms]                play the overlay once, in the background
+#    webui patch <args...>             forward to files/bootanim-patch
+#    webui log [lines]                 tail of the runtime log
+#    webui patch-status                full patch status (cached for the next load)
+#    webui export-log                  copy the log into <module>/log
+#    webui reboot confirm              reboot the phone
+# =============================================================================
+
+MODDIR=${BOOTOVERLAY_DIR:-}
+if [ -z "$MODDIR" ]; then
+    SCRIPT_DIR=$(CDPATH= cd "${0%/*}" 2>/dev/null && pwd)
+    MODDIR=${SCRIPT_DIR%/*}
+fi
+[ -n "$MODDIR" ] || MODDIR=/data/adb/modules/bootoverlay
+
+CONFIG="$MODDIR/config/overlay.conf"
+MEDIA="$MODDIR/media"
+RUN="$MODDIR/run"
+LOG=${BOOTOVERLAY_LOG:-$MODDIR/log/bootoverlay.log}
+PIDFILE="$RUN/overlay.pid"
+UPLOAD_TMP="$RUN/upload.b64"
+UPLOAD_TARGET="$RUN/upload.target"
+LAST_RUN="$RUN/last-run"
+PATCH_CACHE="$RUN/patch-status.cache"
+PATCH_KEY="$RUN/patch-status.key"
+SNAP="$RUN/json.cache"
+
+# ---------------------------------------------------------------- helpers
+
+json_escape() {
+    printf '%s' "$1" \
+        | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/ /g' -e 's/\r//g'
+}
+
+# Reads one item per line from stdin and writes ["a","b"]. A single awk process keeps
+# the snapshot cheap: every extra fork costs roughly 15 ms on some phones.
+json_string_array() {
+    awk 'BEGIN { printf "["; first = 1 }
+        {
+            line = $0
+            gsub(/\r/, "", line)
+            gsub(/\t/, " ", line)
+            gsub(/\\/, "\\\\", line)
+            gsub(/"/, "\\\"", line)
+            if (!first) printf ","
+            first = 0
+            printf "\"%s\"", line
+        }
+        END { printf "]" }'
+}
+
+config_value() {
+    [ -r "$CONFIG" ] || return 0
+    sed -n "s/^$1=//p" "$CONFIG" 2>/dev/null | tail -n 1
+}
+
+module_version() {
+    while IFS= read -r line; do
+        case "$line" in
+            version=*) printf '%s' "${line#version=}"; return ;;
+        esac
+    done < "$MODDIR/module.prop" 2>/dev/null
+}
+
+# The launcher/runtime caches the real panel size in run/screen, so the WebUI does not
+# have to call "wm size" (a binder round trip to system_server) on every page load.
+screen_size() {
+    if [ -r "$RUN/screen" ]; then
+        read -r size < "$RUN/screen" 2>/dev/null
+        case "$size" in
+            [0-9]*x[0-9]*) printf '%s' "$size"; return ;;
+        esac
+    fi
+    size=$(wm size 2>/dev/null | head -n 1)
+    size=${size##*: }
+    case "$size" in
+        [0-9]*x[0-9]*)
+            mkdir -p "$RUN" 2>/dev/null
+            printf '%s' "$size" > "$RUN/screen" 2>/dev/null
+            printf '%s' "$size" ;;
+        *) printf '' ;;
+    esac
+}
+
+overlay_running() {
+    [ -r "$PIDFILE" ] || { printf '0'; return; }
+    pid=$(cat "$PIDFILE" 2>/dev/null)
+    case "$pid" in
+        ''|*[!0-9]*) printf '0'; return ;;
+    esac
+    [ -r "/proc/$pid/cmdline" ] || { printf '0'; return; }
+    if tr '\000' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q bootoverlay; then
+        printf '1'
+    else
+        printf '0'
+    fi
+}
+
+patch_status_full() {
+    if [ -x "$MODDIR/files/bootanim-patch" ]; then
+        BOOTOVERLAY_DIR="$MODDIR" sh "$MODDIR/files/bootanim-patch" status 2>&1
+    else
+        echo "bootanim-patch helper is missing"
+    fi
+}
+
+overlay_signature() {
+    for candidate in \
+        "$MODDIR/system/product/media/bootanimation.zip" \
+        "$MODDIR/system/media/bootanimation.zip"; do
+        if [ -f "$candidate" ]; then
+            stat -c '%s-%Y' "$candidate" 2>/dev/null && return
+        fi
+    done
+    printf 'none'
+}
+
+# Changes whenever a setting that the patch status depends on changes.
+patch_config_key() {
+    key=$(awk -F'=' '
+        /^bootanim_patch=/ { p = $2 }
+        /^bootanim_patch_mode=/ { m = $2 }
+        /^bootanim_repeat=/ { r = $2 }
+        /^bootanim_zip=/ { z = substr($0, 16) }
+        END { printf "%s|%s|%s|%s", p, m, r, z }' "$CONFIG" 2>/dev/null)
+    printf '%s|%s' "$key" "$(overlay_signature)" | md5sum | cut -d' ' -f1
+}
+
+# Full status from the last "patch-status" call, when the settings did not change.
+patch_status_cached() {
+    [ -r "$PATCH_CACHE" ] || return 1
+    [ -r "$PATCH_KEY" ] || return 1
+    [ "$(cat "$PATCH_KEY" 2>/dev/null)" = "$(patch_config_key)" ] || return 1
+    cat "$PATCH_CACHE"
+}
+
+# Cheap status without starting the JVM: good enough for the first paint.
+patch_status_light() {
+    awk -F'=' -v sig="$(overlay_signature)" '
+        /^bootanim_patch=/ { p = $2 }
+        /^bootanim_patch_mode=/ { m = $2 }
+        /^bootanim_repeat=/ { r = $2 }
+        END {
+            if (p == "") p = 0
+            if (m == "") m = "loop"
+            if (r == "") r = 2
+            printf "bootanim_patch=%s\nmode=%s repeat=%s\noverlay=%s\n", p, m, r, sig
+        }' "$CONFIG" 2>/dev/null
+}
+
+patch_text_json() {
+    cached=$(patch_status_cached 2>/dev/null)
+    if [ -n "$cached" ]; then
+        printf '%s\n' "$cached" | json_string_array
+    else
+        patch_status_light | json_string_array
+    fi
+}
+
+# Validates a single path segment (directory or file name).
+valid_name() {
+    case "$1" in
+        ''|.|..) return 1 ;;
+        *[!A-Za-z0-9._-]*) return 1 ;;
+    esac
+    return 0
+}
+
+# Resolves "media/<dir>" or "<dir>" to an absolute directory, refusing traversal.
+resolve_media_dir() {
+    dir=$1
+    dir=${dir#media/}
+    dir=${dir%/}
+    case "$dir" in
+        */*|'') return 1 ;;
+    esac
+    valid_name "$dir" || return 1
+    printf '%s' "$MEDIA/$dir"
+}
+
+# Resolves "media/<dir>/<file>" to an absolute path, refusing traversal.
+resolve_media_file() {
+    path=$1
+    case "$path" in
+        media/*) ;;
+        *) return 1 ;;
+    esac
+    relative=${path#media/}
+    # Tolerate an accidental extra media/ prefix ("media/media/x.png").
+    while :; do
+        case "$relative" in
+            media/*) relative=${relative#media/} ;;
+            *) break ;;
+        esac
+    done
+    case "$relative" in
+        */*) dir=${relative%/*}; file=${relative##*/} ;;
+        *) dir=''; file=$relative ;;
+    esac
+    [ -n "$file" ] || return 1
+    valid_name "$file" || return 1
+    if [ -n "$dir" ]; then
+        case "$dir" in
+            */*) return 1 ;;
+        esac
+        valid_name "$dir" || return 1
+        printf '%s/%s/%s' "$MEDIA" "$dir" "$file"
+    else
+        printf '%s/%s' "$MEDIA" "$file"
+    fi
+}
+
+is_image() {
+    case "$1" in
+        *.png|*.PNG|*.jpg|*.JPG|*.jpeg|*.JPEG|*.webp|*.WEBP) return 0 ;;
+    esac
+    return 1
+}
+
+# Emits a JSON array of frames for one directory: [{"name":..,"size":..},...]
+frames_json() {
+    dir=$1
+    stat -c '%n|%s' \
+        "$dir"/*.png "$dir"/*.PNG "$dir"/*.jpg "$dir"/*.JPG \
+        "$dir"/*.jpeg "$dir"/*.JPEG "$dir"/*.webp "$dir"/*.WEBP 2>/dev/null \
+        | awk -F'|' 'BEGIN { printf "["; first = 1 }
+            {
+                name = $1
+                sub(/.*\//, "", name)
+                if (!first) printf ","
+                first = 0
+                printf "{\"name\":\"%s\",\"size\":%s}", name, $2 + 0
+            }
+            END { printf "]" }'
+}
+
+# Directories below media/ as a JSON array (paths relative to the module).
+media_dirs_json() {
+    for path in "$MEDIA"/*/; do
+        [ -d "$path" ] || continue
+        printf '%s\n' "${path%/}"
+    done | awk -v prefix="$MODDIR/" 'BEGIN { printf "["; first = 1 }
+        {
+            path = $0
+            sub("^" prefix, "", path)
+            if (!first) printf ","
+            first = 0
+            printf "\"%s\"", path
+        }
+        END { printf "]" }'
+}
+# The config file is flat key=value; one awk pass avoids ~40 sed forks.
+config_json() {
+    awk '
+        BEGIN { printf "{"; first = 1 }
+        /^[ \t]*$/ { next }
+        /^[ \t]*[#;]/ { next }
+        index($0, "=") == 0 { next }
+        {
+            key = $0
+            sub(/=.*/, "", key)
+            value = substr($0, index($0, "=") + 1)
+            gsub(/^[ \t]+/, "", key)
+            gsub(/[ \t]+$/, "", key)
+            if (key == "") next
+            gsub(/\r/, "", value)
+            gsub(/\\/, "\\\\", value)
+            gsub(/"/, "\\\"", value)
+            if (!first) printf ","
+            first = 0
+            printf "\"%s\":\"%s\"", key, value
+        }
+        END { printf "}" }' "$CONFIG" 2>/dev/null
+}
+
+# run/last-run is written by the runtime on every exit.
+last_run_json() {
+    if [ ! -r "$LAST_RUN" ]; then
+        printf '{}'
+        return
+    fi
+    awk '
+        BEGIN { printf "{"; first = 1 }
+        index($0, "=") == 0 { next }
+        {
+            key = $0
+            sub(/=.*/, "", key)
+            value = substr($0, index($0, "=") + 1)
+            if (key == "") next
+            if (!first) printf ","
+            first = 0
+            if (value ~ /^-?[0-9]+$/) {
+                printf "\"%s\":%s", key, value
+            } else {
+                gsub(/\\/, "\\\\", value)
+                gsub(/"/, "\\\"", value)
+                gsub(/\r/, "", value)
+                printf "\"%s\":\"%s\"", key, value
+            }
+        }
+        END { printf "}" }' "$LAST_RUN"
+}
+
+# ---------------------------------------------------------------- commands
+
+# Prints the snapshot without touching the cache.
+json_body() {
+    printf '{'
+    printf '"moduleDir":"%s",' "$MODDIR"
+    printf '"version":"%s",' "$(module_version)"
+    printf '"screen":"%s",' "$(screen_size)"
+    printf '"running":"%s",' "$(overlay_running)"
+    printf '"lastRun":%s,' "$(last_run_json)"
+    printf '"patch":{"text":%s},' "$(patch_text_json)"
+    printf '"dirs":%s,' "$(media_dirs_json)"
+    printf '"videos":[],'
+    printf '"logPath":"%s",' "$LOG"
+    printf '"config":%s' "$(config_json)"
+    printf '}\n'
+}
+
+# The snapshot only changes when the config, media directory, last run or patch status
+# change, so a warm load is a single "cat". Startup used to spend ~700 ms rebuilding it.
+cmd_json() {
+    stale=0
+    [ -f "$SNAP" ] || stale=1
+    [ "$CONFIG" -nt "$SNAP" ] && stale=1
+    [ "$LAST_RUN" -nt "$SNAP" ] && stale=1
+    [ "$MEDIA" -nt "$SNAP" ] && stale=1
+    [ "$PATCH_CACHE" -nt "$SNAP" ] && stale=1
+    if [ "$stale" = "0" ]; then
+        cat "$SNAP"
+        return
+    fi
+    mkdir -p "$RUN" 2>/dev/null
+    if json_body > "$SNAP.tmp" 2>/dev/null; then
+        mv -f "$SNAP.tmp" "$SNAP" 2>/dev/null
+        cat "$SNAP"
+    else
+        rm -f "$SNAP.tmp" 2>/dev/null
+        json_body
+    fi
+}
+cmd_set() {
+    key=$1
+    value=${2:-}
+    [ -n "$key" ] || { echo "missing key" >&2; exit 2; }
+    [ -r "$CONFIG" ] || { echo "config not readable" >&2; exit 3; }
+
+    case "$key" in
+        enabled|debug|hardware_canvas|image.enabled|image.loop|\
+        wait_for_bootanim|bootanim_patch|stop_on_boot_complete)
+            case "$value" in
+                0|1) ;;
+                *) echo "invalid boolean for $key: $value" >&2; exit 4 ;;
+            esac
+            ;;
+        image.fps|image.alpha|image.brightness|image.scale|\
+        image.offset_x|image.offset_y|\
+        after_boot_ms|after_boot_frames|hold_ms|max_duration_ms|\
+        bootanim_wait_timeout_ms|surfaceflinger_timeout_ms|bootanim_repeat|\
+        bootanim_watchdog_ms|fallback_width|fallback_height|preview_ms)
+            case "$value" in
+                ''|*[!0-9-]*) echo "invalid number for $key: $value" >&2; exit 4 ;;
+            esac
+            ;;
+        image.fit)
+            case "$value" in
+                contain|cover|stretch|original) ;;
+                *) echo "invalid fit mode: $value" >&2; exit 4 ;;
+            esac
+            ;;
+        after_boot)
+            case "$value" in
+                stop|finish|time|frames) ;;
+                *) echo "invalid after_boot: $value" >&2; exit 4 ;;
+            esac
+            ;;
+        bootanim_patch_mode)
+            case "$value" in
+                loop|repeat) ;;
+                *) echo "invalid patch mode: $value" >&2; exit 4 ;;
+            esac
+            ;;
+        background_color)
+            case "$value" in
+                '#'[0-9A-Fa-f]*|[0-9A-Fa-f]*) ;;
+                *) echo "invalid color: $value" >&2; exit 4 ;;
+            esac
+            ;;
+        image.dir|bootanim_zip)
+            case "$value" in
+                *[!A-Za-z0-9._/-]*) echo "invalid path: $value" >&2; exit 4 ;;
+            esac
+            ;;
+        *)
+            echo "unknown key: $key" >&2
+            exit 5
+            ;;
+    esac
+
+    escaped=$(printf '%s' "$key" | sed 's/\./\\./g')
+    if grep -q "^${escaped}=" "$CONFIG" 2>/dev/null; then
+        sed -i "s|^${escaped}=.*|${key}=${value}|" "$CONFIG" || { echo "write failed" >&2; exit 6; }
+    else
+        printf '%s=%s\n' "$key" "$value" >> "$CONFIG" || { echo "write failed" >&2; exit 6; }
+    fi
+    echo "ok"
+}
+
+cmd_frames() {
+    dir=$(resolve_media_dir "${1:-}") || { echo "invalid directory" >&2; exit 10; }
+    [ -d "$dir" ] || { echo "directory not found" >&2; exit 11; }
+    printf '{"dir":"%s","frames":%s}\n' "${1#media/}" "$(frames_json "$dir")"
+}
+
+cmd_media_info() {
+    printf '{"dirs":['
+    first=1
+    for path in "$MEDIA"/*/; do
+        [ -d "$path" ] || continue
+        name=${path%/}
+        name=${name##*/}
+        valid_name "$name" || continue
+        # One stat call per directory, one awk to sum it up.
+        counts=$(stat -c '%s' \
+            "$path"*.png "$path"*.PNG "$path"*.jpg "$path"*.JPG \
+            "$path"*.jpeg "$path"*.JPEG "$path"*.webp "$path"*.WEBP 2>/dev/null \
+            | awk '{ n++; b += $1 } END { printf "%d %d", n, b }')
+        set -- $counts
+        [ "$first" = "1" ] || printf ','
+        first=0
+        printf '{"name":"%s","frames":%s,"bytes":%s}' "$name" "${1:-0}" "${2:-0}"
+    done
+    printf ']}\n'
+}
+
+# Copies one frame into webroot/preview.<ext> and prints the URL to load. Serving the
+# image over HTTP avoids large base64 strings on the command bridge and works even with
+# a strict img-src policy.
+cmd_preview_frame() {
+    path=$(resolve_media_file "${1:-}") || { echo "invalid path" >&2; exit 10; }
+    [ -f "$path" ] || { echo "frame not found" >&2; exit 11; }
+    case "$path" in
+        *.png|*.PNG) ;;
+        *.jpg|*.JPG|*.jpeg|*.JPEG) ;;
+        *.webp|*.WEBP) ;;
+        *) echo "not an image" >&2; exit 12 ;;
+    esac
+    name=${path##*/}
+    dir="$MODDIR/webroot/pv"
+    mkdir -p "$dir" 2>/dev/null || { echo "cannot create $dir" >&2; exit 13; }
+    target="$dir/$name"
+    size=$(stat -c '%s' "$path" 2>/dev/null)
+    if [ "$(stat -c '%s' "$target" 2>/dev/null)" != "$size" ]; then
+        cp -f "$path" "$target" 2>/dev/null || { echo "cannot write $target" >&2; exit 14; }
+        chmod 0644 "$target" 2>/dev/null
+    fi
+    # One file per frame: the browser can cache it and a second frame never
+    # overwrites an image that is still loading (that caused flicker and
+    # broken-image icons while playing).
+    printf 'pv/%s?v=%s\n' "$name" "$size"
+}
+
+# Copies the whole sequence into webroot/pv in one go and prints the URL array.
+cmd_preview_frames() {
+    dir=$(resolve_media_dir "${1:-}") || { echo "invalid directory" >&2; exit 10; }
+    [ -d "$dir" ] || { echo "directory not found" >&2; exit 11; }
+    out="$MODDIR/webroot/pv"
+    mkdir -p "$out" 2>/dev/null || { echo "cannot create $out" >&2; exit 13; }
+    # Bulk copy (one cp) and one stat pass: per-file forks made this take seconds.
+    cp -f "$dir"/*.png "$dir"/*.PNG "$dir"/*.jpg "$dir"/*.JPG \
+        "$dir"/*.jpeg "$dir"/*.JPEG "$dir"/*.webp "$dir"/*.WEBP "$out"/ 2>/dev/null
+    chmod 0644 "$out"/* 2>/dev/null
+    stat -c '%n|%s' "$dir"/*.png "$dir"/*.PNG "$dir"/*.jpg "$dir"/*.JPG \
+        "$dir"/*.jpeg "$dir"/*.JPEG "$dir"/*.webp "$dir"/*.WEBP 2>/dev/null \
+        | awk -F'|' 'BEGIN { printf "["; first = 1 }
+            {
+                name = $1
+                sub(/.*\//, "", name)
+                if (!first) printf ","
+                first = 0
+                printf "\"pv/%s?v=%s\"", name, $2 + 0
+            }
+            END { printf "]\n" }'
+}
+
+cmd_frame() {    path=$(resolve_media_file "${1:-}") || { echo "invalid path" >&2; exit 10; }
+    [ -f "$path" ] || { echo "frame not found" >&2; exit 11; }
+    is_image "$path" || { echo "not an image" >&2; exit 12; }
+    base64 "$path" 2>/dev/null || { echo "encode failed" >&2; exit 13; }
+}
+
+cmd_media_mkdir() {
+    dir=$(resolve_media_dir "${1:-}") || { echo "invalid directory name" >&2; exit 10; }
+    [ -d "$dir" ] && { echo "exists" >&2; exit 14; }
+    mkdir -p "$dir" || { echo "cannot create $dir" >&2; exit 15; }
+    echo "ok"
+}
+
+cmd_media_delete() {
+    target=$(resolve_media_file "${1:-}") || { echo "invalid path" >&2; exit 10; }
+    [ -e "$target" ] || { echo "not found" >&2; exit 11; }
+    case "$target" in
+        "$MEDIA"/*) ;;
+        *) echo "refusing to delete outside media" >&2; exit 16 ;;
+    esac
+    rm -rf "$target" || { echo "delete failed" >&2; exit 17; }
+    echo "ok"
+}
+
+cmd_upload_begin() {
+    target_dir=${1:-}
+    if [ "$target_dir" = "." ] || [ "$target_dir" = "media" ] || [ -z "$target_dir" ]; then
+        dir="$MEDIA"
+        mkdir -p "$dir" 2>/dev/null
+    else
+        dir=$(resolve_media_dir "$target_dir") || { echo "invalid directory" >&2; exit 10; }
+    fi
+    name=${2:-}
+    valid_name "$name" || { echo "invalid file name" >&2; exit 10; }
+    is_image "$name" || { echo "only png/jpg/webp are accepted" >&2; exit 12; }
+    mkdir -p "$dir" || { echo "cannot create $dir" >&2; exit 15; }
+    mkdir -p "$RUN" 2>/dev/null
+    printf '%s/%s\n' "$dir" "$name" > "$UPLOAD_TARGET" || exit 15
+    : > "$UPLOAD_TMP" || exit 15
+    echo "ok"
+}
+
+cmd_upload_chunk() {
+    [ -f "$UPLOAD_TARGET" ] || { echo "no upload in progress" >&2; exit 18; }
+    [ -f "$UPLOAD_TMP" ] || { echo "no upload in progress" >&2; exit 18; }
+    chunk=${1:-}
+    case "$chunk" in
+        *[!A-Za-z0-9+/=]*) echo "chunk is not base64" >&2; exit 19 ;;
+    esac
+    printf '%s' "$chunk" >> "$UPLOAD_TMP" || { echo "write failed" >&2; exit 20; }
+    echo "ok"
+}
+
+cmd_upload_end() {
+    [ -f "$UPLOAD_TARGET" ] || { echo "no upload in progress" >&2; exit 18; }
+    target=$(cat "$UPLOAD_TARGET" 2>/dev/null)
+    [ -n "$target" ] || { echo "upload target missing" >&2; exit 18; }
+    case "$target" in
+        "$MEDIA"/*) ;;
+        *) echo "refusing to write outside media" >&2; exit 16 ;;
+    esac
+    mkdir -p "${target%/*}" 2>/dev/null
+    if ! base64 -d < "$UPLOAD_TMP" > "$target" 2>/dev/null; then
+        rm -f "$UPLOAD_TMP" "$UPLOAD_TARGET" "$target"
+        echo "decode failed" >&2
+        exit 21
+    fi
+    size=$(wc -c < "$target" 2>/dev/null | tr -d ' ')
+    rm -f "$UPLOAD_TMP" "$UPLOAD_TARGET"
+    if [ -z "$size" ] || [ "$size" -lt 16 ]; then
+        rm -f "$target"
+        echo "decoded file is empty" >&2
+        exit 22
+    fi
+    echo "ok $size ${target#$MEDIA/}"
+}
+
+cmd_upload_cancel() {
+    rm -f "$UPLOAD_TMP" "$UPLOAD_TARGET"
+    echo "ok"
+}
+
+cmd_preview() {
+    ms=${1:-8000}
+    case "$ms" in
+        ''|*[!0-9]*) ms=8000 ;;
+    esac
+    abilist=$(/system/bin/getprop ro.product.cpu.abilist 2>/dev/null)
+    [ -n "$abilist" ] || abilist=$(/system/bin/getprop ro.product.cpu.abi 2>/dev/null)
+    abi=${abilist%%,*}
+    helper="$MODDIR/files/bin/daemonize.$abi"
+    if [ -x "$helper" ]; then
+        "$helper" "$LOG" /system/bin/sh "$MODDIR/files/preview" "$ms"
+    else
+        nohup /system/bin/sh "$MODDIR/files/preview" "$ms" >/dev/null 2>&1 &
+    fi
+    echo "started ${ms}ms"
+}
+
+cmd_log() {
+    lines=${1:-200}
+    case "$lines" in
+        ''|*[!0-9]*) lines=200 ;;
+    esac
+    if [ -r "$LOG" ]; then
+        tail -n "$lines" "$LOG"
+    else
+        echo "log file not found: $LOG"
+    fi
+}
+
+# Copies the runtime log into <module>/log/ and prints the new path. Everything stays
+# inside the module directory, so no share sheet or file manager is involved.
+cmd_export_log() {
+    mkdir -p "$MODDIR/log" 2>/dev/null
+    # A missing log is not an error: create it so the export always succeeds.
+    [ -f "$LOG" ] || : > "$LOG" 2>/dev/null
+    if [ ! -r "$LOG" ]; then
+        echo "cannot create $LOG" >&2
+        exit 30
+    fi
+    dir="$MODDIR/log"
+    mkdir -p "$dir" 2>/dev/null || { echo "cannot create $dir" >&2; exit 31; }
+    name="BootOverlay-$(date +%Y%m%d-%H%M%S).log"
+    dest="$dir/$name"
+    if ! cp -f "$LOG" "$dest" 2>/dev/null; then
+        echo "cannot write $dest" >&2
+        exit 32
+    fi
+    chmod 0644 "$dest" 2>/dev/null
+    echo "$dest"
+    # Keep the log directory small: only the newest LOG_KEEP exports are kept.
+    keep=${BOOTOVERLAY_LOG_KEEP:-10}
+    case "$keep" in
+        ''|*[!0-9]*) keep=10 ;;
+    esac
+    if [ "$keep" -gt 0 ]; then
+        ls -1t "$dir"/BootOverlay-*.log 2>/dev/null | tail -n "+$((keep + 1))" | while IFS= read -r stale; do
+            rm -f "$stale"
+        done
+    fi
+}
+
+# Refreshes and caches the full patch status (starts the JVM, ~1.5 s).
+cmd_patch_status() {
+    text=$(patch_status_full)
+    mkdir -p "$RUN" 2>/dev/null
+    printf '%s\n' "$text" > "$PATCH_CACHE" 2>/dev/null
+    patch_config_key > "$PATCH_KEY" 2>/dev/null
+    printf '%s\n' "$text"
+}
+
+cmd_reboot() {
+    [ "${1:-}" = "confirm" ] || { echo "reboot requires confirmation" >&2; exit 23; }
+    echo "rebooting"
+    sync
+    sleep 1
+    if command -v svc >/dev/null 2>&1; then
+        svc power reboot
+    else
+        /system/bin/reboot
+    fi
+}
+
+action=${1:-json}
+shift 2>/dev/null
+
+case "$action" in
+    json) cmd_json ;;
+    set) cmd_set "${1:-}" "${2:-}" ;;
+    frames) cmd_frames "${1:-}" ;;
+    media-info) cmd_media_info ;;
+    frame) cmd_frame "${1:-}" ;;
+    preview-frame) cmd_preview_frame "${1:-}" "${2:-0}" ;;
+    preview-frames) cmd_preview_frames "${1:-}" ;;
+    media-mkdir) cmd_media_mkdir "${1:-}" ;;
+    media-delete) cmd_media_delete "${1:-}" ;;
+    upload-begin) cmd_upload_begin "${1:-}" "${2:-}" ;;
+    upload-chunk) cmd_upload_chunk "${1:-}" ;;
+    upload-end) cmd_upload_end ;;
+    upload-cancel) cmd_upload_cancel ;;
+    preview) cmd_preview "${1:-8000}" ;;
+    patch)
+        if [ -x "$MODDIR/files/bootanim-patch" ]; then
+            BOOTOVERLAY_DIR="$MODDIR" sh "$MODDIR/files/bootanim-patch" "$@"
+        else
+            echo "bootanim-patch helper is missing" >&2
+            exit 7
+        fi
+        ;;
+    log) cmd_log "${1:-200}" ;;
+    patch-status) cmd_patch_status ;;
+    export-log) cmd_export_log ;;
+    reboot) cmd_reboot "${1:-}" ;;
+    *)
+        echo "usage: webui [json|set|frames|media-info|frame|media-mkdir|media-delete|" \
+            "upload-begin|upload-chunk|upload-end|upload-cancel|preview|preview-frame|" \
+            "preview-frames|patch|log|patch-status|export-log|reboot]" >&2
+        exit 2
+        ;;
+esac

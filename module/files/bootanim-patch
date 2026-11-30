@@ -1,0 +1,132 @@
+#!/system/bin/sh
+# =============================================================================
+#  BootOverlay - 原开机动画时长补丁工具
+#
+#  这个工具改的是"系统自己的开机动画"（bootanimation.zip 的 desc.txt），
+#  不是叠加层。做法：把原 zip 复制进模块目录，只改 desc.txt，再靠 Magisk/KernelSU
+#  的文件覆盖挂载到原路径；关掉开关或卸载模块就恢复原样。
+#
+#  用法（需要 root）：
+#    sh /data/adb/modules/bootoverlay/files/bootanim-patch status
+#    sh /data/adb/modules/bootoverlay/files/bootanim-patch enable loop
+#    sh /data/adb/modules/bootoverlay/files/bootanim-patch enable repeat 3
+#    sh /data/adb/modules/bootoverlay/files/bootanim-patch generate
+#    sh /data/adb/modules/bootoverlay/files/bootanim-patch disable
+#    sh /data/adb/modules/bootoverlay/files/bootanim-patch remove
+#    sh /data/adb/modules/bootoverlay/files/bootanim-patch reset
+#
+#  改完都需要重启才生效。
+# =============================================================================
+
+MODDIR=${BOOTOVERLAY_DIR:-}
+if [ -z "$MODDIR" ]; then
+    SCRIPT_DIR=$(CDPATH= cd "${0%/*}" 2>/dev/null && pwd)
+    MODDIR=${SCRIPT_DIR%/*}
+fi
+[ -n "$MODDIR" ] || MODDIR=/data/adb/modules/bootoverlay
+CONFIG="$MODDIR/config/overlay.conf"
+RUNTIME="$MODDIR/files/runtime/overlay.jar"
+
+say() {
+    echo "$*"
+}
+
+if [ ! -r "$RUNTIME" ]; then
+    say "运行时不存在：$RUNTIME"
+    exit 1
+fi
+if [ ! -r "$CONFIG" ]; then
+    say "配置不存在：$CONFIG"
+    exit 1
+fi
+
+abilist=$(/system/bin/getprop ro.product.cpu.abilist 2>/dev/null)
+[ -n "$abilist" ] || abilist=$(/system/bin/getprop ro.product.cpu.abi 2>/dev/null)
+abi=${abilist%%,*}
+if [ -x /system/bin/app_process64 ] && { [ "$abi" = "arm64-v8a" ] || [ "$abi" = "x86_64" ]; }; then
+    APP=/system/bin/app_process64
+    LIBDIR=lib64
+else
+    APP=/system/bin/app_process32
+    [ -x "$APP" ] || APP=/system/bin/app_process
+    LIBDIR=lib
+fi
+
+# set_key <key> <value>：存在就替换，不存在就追加
+set_key() {
+    key=$1
+    value=$2
+    if grep -q "^${key}=" "$CONFIG" 2>/dev/null; then
+        sed -i "s|^${key}=.*|${key}=${value}|" "$CONFIG"
+    else
+        printf '\n%s=%s\n' "$key" "$value" >> "$CONFIG"
+    fi
+}
+
+run_patcher() {
+    LD_LIBRARY_PATH="/system/$LIBDIR:/system/$LIBDIR/hw:/vendor/$LIBDIR"
+    export LD_LIBRARY_PATH
+    export ANDROID_ROOT=/system
+    export ANDROID_DATA=/data
+    export CLASSPATH="$RUNTIME"
+    export NO_ADDR_COMPAT_LAYOUT_FIXUP=1
+    "$APP" /system/bin --nice-name=bootoverlay.patch bootoverlay.BootAnimPatcher \
+        --module "$MODDIR" --config "$CONFIG" "$@"
+}
+
+action=${1:-status}
+shift 2>/dev/null
+
+case "$action" in
+    status)
+        run_patcher --status
+        ;;
+    enable)
+        mode=${1:-loop}
+        case "$mode" in
+            loop|repeat) ;;
+            *)
+                say "未知模式：$mode（可用 loop 或 repeat）"
+                exit 2
+                ;;
+        esac
+        set_key bootanim_patch 1
+        set_key bootanim_patch_mode "$mode"
+        if [ "$mode" = "repeat" ]; then
+            count=${2:-2}
+            case "$count" in
+                ''|*[!0-9]*) count=2 ;;
+            esac
+            [ "$count" -ge 1 ] || count=1
+            [ "$count" -le 100 ] || count=100
+            set_key bootanim_repeat "$count"
+            say "已开启补丁：原开机动画重复 ${count} 次"
+        else
+            say "已开启补丁：原开机动画循环播放，直到系统通知退出"
+        fi
+        run_patcher --force
+        say ""
+        say "重启手机后生效。想撤销：sh $MODDIR/files/bootanim-patch disable"
+        ;;
+    generate)
+        run_patcher --force
+        ;;
+    disable)
+        set_key bootanim_patch 0
+        run_patcher --remove
+        say "已关闭补丁并删除生成的文件，重启后恢复系统原动画"
+        ;;
+    remove)
+        run_patcher --remove
+        ;;
+    reset)
+        # 忘记已记录的原始 desc.txt（系统升级换过开机动画后用它重新读取）
+        set_key bootanim_patch 0
+        run_patcher --reset
+        say "已清除补丁与原始 desc.txt 记录"
+        ;;
+    *)
+        say "用法：sh $0 [status|enable loop|enable repeat N|generate|disable|remove|reset]"
+        exit 2
+        ;;
+esac

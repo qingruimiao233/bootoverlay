@@ -1,0 +1,1641 @@
+/* ==========================================================================
+   BootOverlay WebUI
+   Talks to files/webui inside the module through the WebUI bridge exposed by
+   the module manager (KernelSU / KernelSU Next / APatch: window.ksu; MMRL:
+   window.mmrl). Without a bridge the page switches to demo data so the layout
+   can still be reviewed in a normal browser.
+
+   Startup is deliberately single-request: "webui json" only reads small files.
+   Media lists, preview frames and the (slow) full patch status are loaded on
+   demand or in the background afterwards.
+
+   All user visible strings live in assets/strings.js.
+   ========================================================================== */
+(function () {
+  'use strict';
+
+  var DEFAULT_MODULE_DIR = '/data/adb/modules/bootoverlay';
+  var UPLOAD_CHUNK = 96000;
+  var PREVIEW_MAX_FPS = 12;
+  var IMAGE_EXTENSIONS = /\.(png|jpe?g|webp)$/i;
+
+  var S = window.BOOTOVERLAY_STRINGS || {};
+
+  var state = {
+    moduleDir: DEFAULT_MODULE_DIR,
+    version: '',
+    screen: '',
+    running: '0',
+    lastRun: null,
+    patchText: [],
+    dirs: [],
+    logPath: '',
+    config: {},
+    mediaInfo: null,
+    demo: false
+  };
+
+  var preview = {
+    dir: '',
+    frames: [],
+    index: 0,
+    playing: false,
+    timer: null,
+    urls: {},
+    images: {},
+    imageOrder: [],
+    frameWidth: 0,
+    frameHeight: 0,
+    loaded: false,
+    loading: false,
+    token: 0,
+    background: 'boot'
+  };
+
+  var toastTimer = null;
+  var textTimer = null;
+  var drag = null;
+
+  // ---------------------------------------------------------------- strings
+
+  function lookup(key) {
+    var parts = String(key || '').split('.');
+    var node = S;
+    for (var i = 0; i < parts.length; i++) {
+      if (!node || typeof node !== 'object') {
+        return null;
+      }
+      node = node[parts[i]];
+    }
+    return typeof node === 'string' ? node : null;
+  }
+
+  function t(key, params) {
+    var text = lookup(key);
+    if (text === null) {
+      return key;
+    }
+    if (params) {
+      Object.keys(params).forEach(function (name) {
+        text = text.split('{' + name + '}').join(String(params[name]));
+      });
+    }
+    return text;
+  }
+
+  function applyStrings() {
+    document.querySelectorAll('[data-t]').forEach(function (element) {
+      var text = lookup(element.getAttribute('data-t'));
+      if (text !== null) {
+        element.textContent = text;
+      }
+    });
+    document.querySelectorAll('[data-t-placeholder]').forEach(function (element) {
+      var text = lookup(element.getAttribute('data-t-placeholder'));
+      if (text !== null) {
+        element.placeholder = text;
+      }
+    });
+    document.title = t('app.name');
+  }
+
+  // ---------------------------------------------------------------- bridge
+
+  function normalizeResult(value) {
+    if (value === null || value === undefined) {
+      return { code: 0, stdout: '', stderr: '' };
+    }
+    if (typeof value === 'string') {
+      return { code: 0, stdout: value, stderr: '' };
+    }
+    if (typeof value === 'object') {
+      var code = typeof value.code === 'number' ? value.code
+        : typeof value.errno === 'number' ? value.errno : 0;
+      return {
+        code: code,
+        stdout: value.stdout === undefined ? '' : String(value.stdout),
+        stderr: value.stderr === undefined ? '' : String(value.stderr)
+      };
+    }
+    return { code: 0, stdout: String(value), stderr: '' };
+  }
+
+  async function exec(command) {
+    var ksu = window.ksu;
+    if (ksu && typeof ksu.exec === 'function') {
+      var result = ksu.exec(command);
+      if (result && typeof result.then === 'function') {
+        result = await result;
+      }
+      return normalizeResult(result);
+    }
+    var mmrl = window.mmrl;
+    if (mmrl && typeof mmrl.exec === 'function') {
+      var mmrlResult = mmrl.exec(command);
+      if (mmrlResult && typeof mmrlResult.then === 'function') {
+        mmrlResult = await mmrlResult;
+      }
+      return normalizeResult(mmrlResult);
+    }
+    throw { demo: true };
+  }
+
+  function shellQuote(value) {
+    return "'" + String(value).replace(/'/g, "'\\''") + "'";
+  }
+
+  function runWebui(action, args) {
+    var command = 'sh ' + shellQuote(state.moduleDir + '/files/webui') + ' ' + action;
+    if (args && args.length) {
+      command += ' ' + args.map(shellQuote).join(' ');
+    }
+    return exec(command);
+  }
+
+  function resultText(result) {
+    return ((result && result.stdout ? result.stdout : '')
+      + (result && result.stderr ? result.stderr : '')).trim();
+  }
+
+  // ------------------------------------------------------------------> data
+
+  async function refresh() {
+    var started = Date.now();
+    var result;
+    try {
+      result = await runWebui('json', []);
+      var text = (result.stdout || '').trim();
+      if (!text) {
+        throw new Error(resultText(result) || 'empty response from files/webui');
+      }
+      var data = JSON.parse(text);
+      state.moduleDir = data.moduleDir || DEFAULT_MODULE_DIR;
+      state.version = data.version || '';
+      state.screen = data.screen || '';
+      state.running = data.running || '0';
+      state.lastRun = data.lastRun && Object.keys(data.lastRun).length ? data.lastRun : null;
+      state.patchText = (data.patch && data.patch.text) || [];
+      state.dirs = data.dirs || [];
+      state.logPath = data.logPath || '';
+      state.config = data.config || {};
+      state.demo = false;
+    } catch (error) {
+      if (error && error.demo) {
+        useDemoData();
+        toast(t('common.demoToast'), true);
+      } else {
+        toast(t('common.readFailed') + '：' + (error && error.message ? error.message : error), true);
+        return;
+      }
+    }
+    renderAll();
+    // The full patch status starts a JVM; only fetch it when the cache is missing.
+    if (!state.demo && state.patchText.length < 6) {
+      refreshPatchDetail();
+    }
+    if (window.console && console.debug) {
+      console.debug('bootoverlay: first paint after ' + (Date.now() - started) + 'ms');
+    }
+  }
+
+  function useDemoData() {
+    state.demo = true;
+    state.version = 'v0.0.0';
+    state.screen = '1220x2712';
+    state.running = '0';
+    state.lastRun = {
+      result: 'ok', mode: 'boot', duration_ms: 19980, frames: 245,
+      ended: String(Date.now() - 3600000), after_boot: 'time', reason: 'after_boot=time satisfied'
+    };
+    state.patchText = [
+      'bootanim_patch=0',
+      'mode=loop repeat=2',
+      'overlay=none',
+      '（演示数据）'
+    ];
+    state.dirs = ['media/sample', 'media/my_anim'];
+    state.logPath = state.moduleDir + '/log/bootoverlay.log';
+    state.config = {
+      enabled: '1', debug: '0', fallback_width: '1220', fallback_height: '2712',
+      hardware_canvas: '1',
+      'image.enabled': '1', 'image.dir': 'media/sample', 'image.fps': '30',
+      'image.loop': '1', 'image.fit': 'contain', 'image.scale': '100',
+      'image.offset_x': '0', 'image.offset_y': '0', 'image.alpha': '100',
+      'image.brightness': '100',
+      wait_for_bootanim: '1', bootanim_wait_timeout_ms: '20000',
+      surfaceflinger_timeout_ms: '30000',
+      after_boot: 'time', after_boot_ms: '10000', after_boot_frames: '60',
+      hold_ms: '0', max_duration_ms: '0', background_color: '#FF101418',
+      bootanim_patch: '0', bootanim_patch_mode: 'loop', bootanim_repeat: '2',
+      bootanim_zip: '', bootanim_watchdog_ms: '30000'
+    };
+    state.mediaInfo = [
+      { name: 'sample', frames: 60, bytes: 748260 }
+    ];
+  }
+
+  function cfg(key, fallback) {
+    var value = state.config[key];
+    return value === undefined || value === '' ? (fallback === undefined ? '' : fallback) : value;
+  }
+
+  // ---------------------------------------------------------------- render
+
+  function renderAll() {
+    document.getElementById('versionText').textContent = state.version || t('app.versionUnknown');
+    document.getElementById('screenText').textContent = state.screen || t('app.screenUnknown');
+    renderStatus();
+    document.getElementById('metaScreen').textContent = state.screen || '—';
+    document.getElementById('metaImage').textContent =
+      cfg('image.enabled') === '1' ? (cfg('image.dir') || t('home.metaUnset')) : t('home.metaOff');
+    document.getElementById('aboutVersion').textContent =
+      (state.version || '—') + (state.demo ? ' · ' + t('common.demo') : '');
+    document.getElementById('aboutDir').textContent = state.moduleDir;
+    document.getElementById('imageDirHint').textContent = cfg('image.dir', '—');
+    document.getElementById('exportSource').textContent =
+      state.logPath ? t('advanced.exportSource', { path: state.logPath }) : '';
+    renderControls();
+    renderPatch();
+    applyVisibility();
+    updateBackgroundColor();
+    layoutStage();
+  }
+
+  function renderStatus() {
+    var chip = document.getElementById('runChip');
+    var note = document.getElementById('lastRunText');
+    var run = state.lastRun;
+    if (state.demo) {
+      chip.textContent = t('common.demo');
+      chip.className = 'chip warn';
+    } else if (state.running === '1') {
+      chip.textContent = t('home.chipRunning');
+      chip.className = 'chip on';
+    } else if (run && run.result === 'ok') {
+      chip.textContent = t('home.chipLastOk');
+      chip.className = 'chip ok';
+    } else if (run && run.result === 'failed') {
+      chip.textContent = t('home.chipFailed');
+      chip.className = 'chip warn';
+    } else if (run && run.result === 'skipped') {
+      chip.textContent = t('home.chipSkipped');
+      chip.className = 'chip';
+    } else {
+      chip.textContent = t('home.chipIdle');
+      chip.className = 'chip';
+    }
+    note.textContent = describeLastRun(run);
+  }
+
+  function two(value) {
+    return (value < 10 ? '0' : '') + value;
+  }
+
+  function formatTime(epochMs) {
+    var value = Number(epochMs);
+    if (!value) {
+      return '';
+    }
+    var date = new Date(value);
+    return (date.getMonth() + 1) + '-' + date.getDate() + ' '
+      + two(date.getHours()) + ':' + two(date.getMinutes());
+  }
+
+  function describeLastRun(run) {
+    if (!run || !run.result) {
+      return t('home.lastRunNone');
+    }
+    if (run.result === 'ok') {
+      var ms = Number(run.duration_ms) || 0;
+      var key = run.mode === 'preview' ? 'home.lastPreview' : 'home.lastRun';
+      return t(key, {
+        frames: Number(run.frames) || 0,
+        duration: (ms / 1000).toFixed(1) + ' ' + t('common.seconds'),
+        time: formatTime(run.ended)
+      });
+    }
+    return t('home.lastRunFailed', { reason: run.reason || run.result });
+  }
+
+  function syncControls(key, value) {
+    document.querySelectorAll('[data-key]').forEach(function (element) {
+      if (element.getAttribute('data-key') !== key) {
+        return;
+      }
+      if (element.classList.contains('segmented')) {
+        element.querySelectorAll('button').forEach(function (button) {
+          button.classList.toggle('active', button.getAttribute('data-value') === String(value));
+        });
+        return;
+      }
+      if (element.type === 'checkbox') {
+        element.checked = String(value) === '1';
+      } else if (element.type !== 'file') {
+        element.value = String(value);
+      }
+    });
+    document.querySelectorAll('[data-value-for="' + key + '"]').forEach(function (element) {
+      element.textContent = String(value);
+    });
+  }
+
+  function renderControls() {
+    document.querySelectorAll('[data-key]').forEach(function (element) {
+      if (element.type === 'file') {
+        return;
+      }
+      syncControls(element.getAttribute('data-key'), cfg(element.getAttribute('data-key')));
+    });
+  }
+
+  function renderPatch() {
+    var element = document.getElementById('patchStatus');
+    if (element) {
+      element.textContent = (state.patchText || []).join('\n') || t('common.empty');
+    }
+  }
+
+
+  function applyVisibility() {
+    document.querySelectorAll('[data-show-if]').forEach(function (element) {
+      var rules = element.getAttribute('data-show-if').split(';');
+      var visible = rules.every(function (rule) {
+        var index = rule.indexOf('=');
+        if (index < 0) {
+          return true;
+        }
+        var key = rule.slice(0, index).trim();
+        var values = rule.slice(index + 1).split(',').map(function (item) {
+          return item.trim();
+        });
+        return values.indexOf(String(cfg(key))) >= 0;
+      });
+      element.classList.toggle('is-hidden', !visible);
+    });
+  }
+
+  // --------------------------------------------------------------- dialogs
+
+  function toast(message, isError) {
+    var element = document.getElementById('toast');
+    element.textContent = message;
+    element.className = 'toast show' + (isError ? ' error' : '');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      element.className = 'toast' + (isError ? ' error' : '');
+    }, isError ? 3200 : 1900);
+  }
+
+  function setBusy(value) {
+    ['previewButton', 'patchApply', 'patchDisable', 'patchReset', 'patchRefresh', 'rebootButton',
+      'mediaRefresh', 'createDir', 'uploadButton', 'exportLog']
+      .forEach(function (id) {
+        var element = document.getElementById(id);
+        if (element) {
+          element.disabled = value;
+        }
+      });
+  }
+
+  function showSheet(title) {
+    document.getElementById('sheetTitle').textContent = title;
+    document.getElementById('sheetBody').textContent = '';
+    var confirm = document.getElementById('sheetConfirm');
+    confirm.classList.add('is-hidden');
+    confirm.classList.remove('danger');
+    confirm.textContent = t('common.confirm');
+    confirm.onclick = null;
+    document.getElementById('sheet').classList.add('show');
+    document.getElementById('sheetBackdrop').classList.add('show');
+  }
+
+  function closeSheet() {
+    document.getElementById('sheet').classList.remove('show');
+    document.getElementById('sheetBackdrop').classList.remove('show');
+    document.getElementById('sheetConfirm').onclick = null;
+  }
+
+  function openInfoSheet(title, body) {
+    showSheet(title);
+    var text = document.createElement('div');
+    text.className = 'help-body';
+    text.textContent = body;
+    document.getElementById('sheetBody').appendChild(text);
+  }
+
+  function openConfirm(title, body, onConfirm) {
+    showSheet(title);
+    var text = document.createElement('div');
+    text.className = 'help-body';
+    text.textContent = body;
+    document.getElementById('sheetBody').appendChild(text);
+    var confirm = document.getElementById('sheetConfirm');
+    confirm.classList.remove('is-hidden');
+    confirm.classList.add('danger');
+    confirm.onclick = function () {
+      closeSheet();
+      onConfirm();
+    };
+  }
+
+  function openOptions(title, options, selected, onPick) {
+    showSheet(title);
+    var body = document.getElementById('sheetBody');
+    if (!options.length) {
+      var empty = document.createElement('div');
+      empty.className = 'option';
+      empty.textContent = t('common.empty');
+      body.appendChild(empty);
+      return;
+    }
+    options.forEach(function (option) {
+      var item = document.createElement('button');
+      item.className = 'option' + (option === selected ? ' selected' : '');
+      var label = document.createElement('span');
+      label.textContent = option;
+      item.appendChild(label);
+      if (option === selected) {
+        var mark = document.createElement('small');
+        mark.textContent = '•';
+        item.appendChild(mark);
+      }
+      item.addEventListener('click', function () {
+        closeSheet();
+        onPick(option);
+      });
+      body.appendChild(item);
+    });
+  }
+
+  // ---------------------------------------------------------------- saving
+
+  async function saveKey(key, value, options) {
+    if (state.demo) {
+      state.config[key] = value;
+      syncControls(key, value);
+      applyVisibility();
+      return true;
+    }
+    try {
+      var result = await runWebui('set', [key, value]);
+      var output = resultText(result);
+      if (result.code !== 0 || output !== 'ok') {
+        throw new Error(output || t('common.saveFailed'));
+      }
+      state.config[key] = value;
+      syncControls(key, value);
+      applyVisibility();
+      if (!options || !options.silent) {
+        toast(t('common.saveOk'));
+      }
+      return true;
+    } catch (error) {
+      toast(t('common.saveFailed') + '：' + (error && error.message ? error.message : error), true);
+      syncControls(key, cfg(key));
+      return false;
+    }
+  }
+
+  async function handleControlChange(element) {
+    var key = element.getAttribute('data-key');
+    if (!key) {
+      return;
+    }
+    var value;
+    if (element.type === 'checkbox') {
+      value = element.checked ? '1' : '0';
+    } else {
+      value = String(element.value).trim();
+      if (element.type === 'number' || element.type === 'range') {
+        var numeric = Number(value);
+        if (!Number.isFinite(numeric)) {
+          toast(t('common.saveFailed'), true);
+          syncControls(key, cfg(key));
+          return;
+        }
+        var min = element.getAttribute('min');
+        var max = element.getAttribute('max');
+        if (min !== null && numeric < Number(min)) {
+          numeric = Number(min);
+        }
+        if (max !== null && numeric > Number(max)) {
+          numeric = Number(max);
+        }
+        numeric = Math.round(numeric);
+        value = String(numeric);
+        element.value = value;
+      }
+    }
+    var previous = cfg(key);
+    if (value === previous) {
+      return;
+    }
+    var ok = await saveKey(key, value);
+    if (ok) {
+      onConfigChanged(key);
+    }
+  }
+
+  function onConfigChanged(key) {
+    if (key === 'bootanim_patch') {
+      patchAction(cfg(key) === '1' ? 'generate' : 'disable', true);
+      return;
+    }
+    if (key === 'image.dir') {
+      preview.loaded = false;
+      loadPreview(true);
+      return;
+    }
+    if (key.indexOf('image.') === 0 || key === 'background_color') {
+      layoutStage();
+    }
+  }
+
+  // --------------------------------------------------------------- preview
+
+  function screenSize() {
+    var match = /^(\d+)x(\d+)$/.exec(state.screen || '');
+    if (match) {
+      return { width: Number(match[1]), height: Number(match[2]) };
+    }
+    return { width: 1080, height: 2400 };
+  }
+
+  function stageElement() {
+    return document.getElementById('stage');
+  }
+
+  function naturalCompare(a, b) {
+    return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+  }
+
+  function withTimeout(promise, ms) {
+    return new Promise(function (resolve, reject) {
+      var timer = setTimeout(function () {
+        reject(new Error('timeout'));
+      }, ms);
+      promise.then(function (value) {
+        clearTimeout(timer);
+        resolve(value);
+      }, function (error) {
+        clearTimeout(timer);
+        reject(error);
+      });
+    });
+  }
+
+
+  /**
+   * Frames are served as a normal same-origin image: the backend copies the frame into
+   * webroot and returns "preview.<ext>?v=N". This keeps large base64 payloads off the
+   * command bridge, which some WebViews truncate or reject.
+   */
+  /**
+   * Frames are served as normal same-origin images: the backend copies each frame to
+   * webroot/pv/<name> and returns its URL. One file per frame lets the browser cache
+   * them, and a frame that is still loading is never overwritten by the next one
+   * (that produced the broken-image icon and the frozen picture while playing).
+   */
+  function frameUrlFor(key, name) {
+    if (preview.urls[key]) {
+      return Promise.resolve(preview.urls[key]);
+    }
+    return withTimeout(runWebui('preview-frame', [key]), 6000)
+      .then(function (result) {
+        var url = (result.stdout || '').trim().split('\n').pop();
+        if (result.code !== 0 || !url) {
+          throw new Error(resultText(result) || 'preview-frame failed');
+        }
+        preview.urls[key] = url;
+        return url;
+      })
+      .catch(function () {
+        return frameDataUrl(key, name);
+      });
+  }
+
+  /** Last resort: base64 through the bridge. */
+  function frameDataUrl(key, name) {
+    return withTimeout(runWebui('frame', [key]), 6000).then(function (result) {
+      var base64 = (result.stdout || '').replace(/\s+/g, '');
+      if (!base64) {
+        throw new Error(resultText(result) || 'frame not available');
+      }
+      var mime = /\.png$/i.test(name) ? 'image/png'
+        : /\.webp$/i.test(name) ? 'image/webp' : 'image/jpeg';
+      var url = 'data:' + mime + ';base64,' + base64;
+      preview.urls[key] = url;
+      return url;
+    });
+  }
+
+  /** Decodes an image first, so a failed frame never blanks the stage. */
+  function decodeImage(url) {
+    return withTimeout(new Promise(function (resolve, reject) {
+      var image = new Image();
+      image.onload = function () {
+        resolve(image);
+      };
+      image.onerror = function () {
+        reject(new Error('decode error'));
+      };
+      image.src = url;
+    }), 8000);
+  }
+
+  /** Keeps a handful of decoded frames so playback is smooth without eating memory. */
+  function rememberImage(key, image) {
+    preview.images[key] = image;
+    preview.imageOrder.push(key);
+    while (preview.imageOrder.length > 6) {
+      delete preview.images[preview.imageOrder.shift()];
+    }
+    return image;
+  }
+
+  function preloadFrame(key, name) {
+    if (preview.images[key]) {
+      return Promise.resolve(preview.images[key]);
+    }
+    return frameUrlFor(key, name).then(function (url) {
+      return decodeImage(url).then(function (image) {
+        return rememberImage(key, image);
+      });
+    });
+  }
+
+  function previewElement() {
+    return document.getElementById('stageFrame');
+  }
+
+  function ensurePreview(force) {
+    var key = cfg('image.dir');
+    if (!force && preview.loaded && preview.key === key) {
+      layoutStage();
+      return Promise.resolve();
+    }
+    return loadPreview(true);
+  }
+
+  async function loadPreview(force) {
+    var dir = cfg('image.dir');
+    var key = dir;
+    if (!force && preview.loaded && preview.key === key) {
+      layoutStage();
+      return;
+    }
+    stopPlayback();
+    preview.key = key;
+    preview.dir = dir;
+    preview.frames = [];
+    preview.index = 0;
+    preview.frameWidth = 0;
+    preview.frameHeight = 0;
+    preview.urls = {};
+    preview.images = {};
+    preview.imageOrder = [];
+    preview.loaded = true;
+    preview.loading = true;
+    var stage = stageElement();
+    stage.classList.remove('has-frame');
+    document.getElementById('previewInfo').textContent = t('preview.loading');
+
+    if (!dir) {
+      preview.loading = false;
+      showPreviewMessage(t('preview.noDir'));
+      return;
+    }
+    var framesError = null;
+    var text = '';
+    try {
+      // One command copies the whole sequence into webroot/pv and returns the URLs.
+      var result = await withTimeout(runWebui('preview-frames', [dir]), 15000);
+      text = (result.stdout || '').trim();
+      if (!text) {
+        throw new Error(resultText(result) || 'empty output');
+      }
+      var urls = JSON.parse(text);
+      preview.frames = [];
+      urls.forEach(function (url) {
+        var name = String(url).split('/').pop().split('?')[0];
+        preview.urls[dir + '/' + name] = url;
+        preview.frames.push({ name: name });
+      });
+      // The batch copy returns file system order (qingrui_1, qingrui_10, ...); sort it the
+      // same way the runtime does, otherwise the counter and the picture drift apart.
+      preview.frames.sort(function (a, b) {
+        return naturalCompare(a.name, b.name);
+      });
+    } catch (error) {
+      preview.frames = [];
+      framesError = new Error(
+        (error && error.message ? error.message : String(error))
+        + (text ? ' [' + text.slice(0, 80) + ']' : ''));
+    }
+    preview.loading = false;
+    if (!preview.frames.length) {
+      showPreviewMessage(framesError
+        ? t('preview.frameError', { error: framesError.message })
+        : t('preview.noFrames'));
+      return;
+    }
+    document.getElementById('stageEmpty').textContent = t('preview.noFrames');
+    await showFrame(0);
+  }
+
+  function showPreviewMessage(message) {
+    document.getElementById('previewInfo').textContent = message;
+    document.getElementById('stageEmpty').textContent = message;
+    var stage = stageElement();
+    stage.classList.remove('has-frame');
+  }
+
+  async function showFrame(index) {
+    if (!preview.frames.length || false) {
+      return;
+    }
+    preview.index = ((index % preview.frames.length) + preview.frames.length) % preview.frames.length;
+    var frame = preview.frames[preview.index];
+    var key = preview.dir + '/' + frame.name;
+    var token = ++preview.token;
+    var stage = stageElement();
+    try {
+      var image = await preloadFrame(key, frame.name);
+      if (token !== preview.token) {
+        return;
+      }
+      var visible = document.getElementById('stageFrame');
+      if (visible.getAttribute('src') !== image.src) {
+        visible.src = image.src;
+      }
+      preview.frameWidth = image.naturalWidth || 0;
+      preview.frameHeight = image.naturalHeight || 0;
+      stage.classList.add('has-frame');
+      layoutStage();
+      document.getElementById('previewInfo').textContent = t('preview.frameInfo', {
+        count: preview.frames.length,
+        index: preview.index + 1
+      });
+    } catch (error) {
+      if (token !== preview.token) {
+        return;
+      }
+      if (!stage.classList.contains('has-frame')) {
+        showPreviewMessage(t('preview.frameError', {
+          error: error && error.message ? error.message : String(error)
+        }));
+      }
+    }
+  }
+
+  /** Mirror of Geometry.fit() in the runtime, in screen pixels. */
+  function fitRect(contentWidth, contentHeight, screen, mode, scalePercent, offsetX, offsetY) {
+    var width = Math.max(1, screen.width);
+    var height = Math.max(1, screen.height);
+    var contentW = Math.max(0, contentWidth);
+    var contentH = Math.max(0, contentHeight);
+    if (!contentW || !contentH || mode === 'stretch') {
+      return { left: offsetX, top: offsetY, width: width, height: height };
+    }
+    var factor;
+    if (mode === 'original') {
+      factor = 1;
+    } else {
+      var scaleX = width / contentW;
+      var scaleY = height / contentH;
+      factor = mode === 'cover' ? Math.max(scaleX, scaleY) : Math.min(scaleX, scaleY);
+    }
+    factor *= Math.max(1, scalePercent) / 100;
+    var targetW = Math.max(1, Math.round(contentW * factor));
+    var targetH = Math.max(1, Math.round(contentH * factor));
+    return {
+      left: Math.round((width - targetW) / 2) + offsetX,
+      top: Math.round((height - targetH) / 2) + offsetY,
+      width: targetW,
+      height: targetH
+    };
+  }
+
+  /**
+   * Positions the active element with percentages of the stage, so it also works while
+   * the preview tab is still hidden (clientWidth is 0 there) and after a rotation.
+   */
+  function layoutStage() {
+    var stage = stageElement();
+    var screen = screenSize();
+    stage.style.aspectRatio = screen.width + ' / ' + screen.height;
+    var element = previewElement();
+    if (!element || !preview.frameWidth || !preview.frameHeight) {
+      return;
+    }
+    var prefix = 'image.';
+    var rect = fitRect(preview.frameWidth, preview.frameHeight, screen,
+      cfg(prefix + 'fit', 'contain'),
+      Number(cfg(prefix + 'scale', '100')) || 100,
+      Number(cfg(prefix + 'offset_x', '0')) || 0,
+      Number(cfg(prefix + 'offset_y', '0')) || 0);
+    element.style.left = (rect.left / screen.width * 100) + '%';
+    element.style.top = (rect.top / screen.height * 100) + '%';
+    element.style.width = (rect.width / screen.width * 100) + '%';
+    element.style.height = (rect.height / screen.height * 100) + '%';
+    element.style.opacity = String(
+      Math.max(0, Math.min(100, Number(cfg(prefix + 'alpha', '100')) || 0)) / 100);
+    element.style.filter = 'brightness('
+      + (Math.max(0, Math.min(200, Number(cfg('image.brightness', '100')) || 0)) / 100) + ')';
+  }
+
+  /**
+   * Frame after frame, waiting for each one to be decoded. The next frame is prefetched
+   * while the current one is on screen, so playback really animates instead of racing
+   * several loads against each other.
+   */
+  function startPlayback() {
+    if (!preview.frames.length || preview.playing) {
+      return;
+    }
+    preview.playing = true;
+    document.getElementById('previewPlay').textContent = t('preview.stop');
+    var fps = Math.min(PREVIEW_MAX_FPS, Math.max(1, Number(cfg('image.fps', '15')) || 15));
+    var delay = Math.max(80, Math.round(1000 / fps));
+    var step = async function () {
+      if (!preview.playing) {
+        return;
+      }
+      var started = Date.now();
+      await showFrame(preview.index + 1);
+      var next = preview.frames[(preview.index + 1) % preview.frames.length];
+      if (next) {
+        preloadFrame(preview.dir + '/' + next.name, next.name).catch(function () {
+          /* prefetch is best effort */
+        });
+      }
+      if (!preview.playing) {
+        return;
+      }
+      preview.timer = setTimeout(step, Math.max(30, delay - (Date.now() - started)));
+    };
+    step();
+  }
+
+  function stopPlayback() {
+    preview.playing = false;
+    if (preview.timer) {
+      clearTimeout(preview.timer);
+      preview.timer = null;
+    }
+    var button = document.getElementById('previewPlay');
+    if (button) {
+      button.textContent = t('preview.play');
+    }
+  }
+
+  function bindStage() {
+    var stage = stageElement();
+    stage.addEventListener('pointerdown', function (event) {
+      if (!preview.frames.length) {
+        return;
+      }
+      drag = {
+        x: event.clientX,
+        y: event.clientY,
+        offsetX: Number(cfg('image.offset_x', '0')) || 0,
+        offsetY: Number(cfg('image.offset_y', '0')) || 0,
+        scale: (stage.getBoundingClientRect().width || 1) / screenSize().width
+      };
+      stage.classList.add('is-dragging');
+      try {
+        stage.setPointerCapture(event.pointerId);
+      } catch (ignored) {
+        /* not critical */
+      }
+    });
+    stage.addEventListener('pointermove', function (event) {
+      if (!drag) {
+        return;
+      }
+      var scale = drag.scale || 1;
+      var nextX = Math.round(drag.offsetX + (event.clientX - drag.x) / scale);
+      var nextY = Math.round(drag.offsetY + (event.clientY - drag.y) / scale);
+      nextX = Math.max(-4096, Math.min(4096, nextX));
+      nextY = Math.max(-4096, Math.min(4096, nextY));
+      state.config['image.offset_x'] = String(nextX);
+      state.config['image.offset_y'] = String(nextY);
+      syncControls('image.offset_x', nextX);
+      syncControls('image.offset_y', nextY);
+      layoutStage();
+    });
+    var finish = function () {
+      if (!drag) {
+        return;
+      }
+      drag = null;
+      stage.classList.remove('is-dragging');
+      saveKey('image.offset_x', cfg('image.offset_x'), { silent: true });
+      saveKey('image.offset_y', cfg('image.offset_y'), { silent: true });
+      toast(t('common.saveOk'));
+    };
+    stage.addEventListener('pointerup', finish);
+    stage.addEventListener('pointercancel', finish);
+    window.addEventListener('resize', layoutStage);
+  }
+
+  // ----------------------------------------------------------- media files
+
+  function formatBytes(bytes) {
+    var value = Number(bytes) || 0;
+    if (value >= 1024 * 1024) {
+      return (value / (1024 * 1024)).toFixed(1) + ' MB';
+    }
+    if (value >= 1024) {
+      return Math.round(value / 1024) + ' KB';
+    }
+    return value + ' B';
+  }
+
+  async function refreshMedia() {
+    if (state.demo) {
+      renderMediaList(state.mediaInfo || []);
+      return;
+    }
+    try {
+      var result = await runWebui('media-info', []);
+      var text = (result.stdout || '').trim();
+      var data = text ? JSON.parse(text) : { dirs: [] };
+      state.mediaInfo = data.dirs || [];
+      renderMediaList(state.mediaInfo);
+    } catch (error) {
+      renderMediaList([]);
+    }
+  }
+
+  function ensureMedia() {
+    if (state.mediaInfo === null) {
+      return refreshMedia();
+    }
+    renderMediaList(state.mediaInfo);
+    return Promise.resolve();
+  }
+
+  function renderMediaList(dirs) {
+    var list = document.getElementById('mediaList');
+    list.innerHTML = '';
+    var summary = document.getElementById('mediaSummary');
+    if (!dirs.length) {
+      summary.textContent = t('content.mediaNone');
+      return;
+    }
+    summary.textContent = dirs.map(function (dir) {
+      return dir.name + '（' + t('content.mediaFrames', { count: dir.frames }) + '）';
+    }).join('，');
+    dirs.forEach(function (dir) {
+      var item = document.createElement('div');
+      item.className = 'media-item';
+
+      var main = document.createElement('div');
+      main.className = 'media-item-main';
+      var name = document.createElement('div');
+      name.className = 'media-name';
+      name.textContent = dir.name;
+      var meta = document.createElement('div');
+      meta.className = 'media-meta';
+      meta.textContent = t('content.mediaFrames', { count: dir.frames }) + ' · '
+        + formatBytes(dir.bytes);
+      main.appendChild(name);
+      main.appendChild(meta);
+
+      var actions = document.createElement('div');
+      actions.className = 'media-actions';
+      var use = document.createElement('button');
+      use.className = 'button ghost';
+      use.textContent = t('content.imagePick');
+      use.addEventListener('click', async function () {
+        var ok = await saveKey('image.dir', 'media/' + dir.name);
+        if (ok) {
+          document.getElementById('imageDirHint').textContent = 'media/' + dir.name;
+          renderAll();
+          loadPreview(true);
+        }
+      });
+      var remove = document.createElement('button');
+      remove.className = 'button ghost danger-text';
+      remove.textContent = t('common.delete');
+      remove.addEventListener('click', function () {
+        openConfirm(t('content.mediaDeleteConfirmTitle'),
+          t('content.mediaDeleteConfirmBody', { name: dir.name, count: dir.frames }),
+          function () {
+            deleteDir(dir.name);
+          });
+      });
+      actions.appendChild(use);
+      actions.appendChild(remove);
+
+      item.appendChild(main);
+      item.appendChild(actions);
+      list.appendChild(item);
+    });
+  }
+
+  async function deleteDir(name) {
+    try {
+      var result = await runWebui('media-delete', ['media/' + name]);
+      var output = resultText(result);
+      if (result.code !== 0 || output !== 'ok') {
+        throw new Error(output || t('common.saveFailed'));
+      }
+      toast(t('common.deleting'));
+      if (cfg('image.dir') === 'media/' + name) {
+        await saveKey('image.dir', state.dirs[0] || '');
+      }
+      await refreshMedia();
+      await refresh();
+    } catch (error) {
+      toast(t('common.saveFailed') + '：' + (error && error.message ? error.message : error), true);
+    }
+  }
+
+  async function createDir() {
+    var input = document.getElementById('newDirName');
+    var name = (input.value || '').trim();
+    if (!/^[A-Za-z0-9._-]+$/.test(name)) {
+      toast(t('common.invalidName'), true);
+      return;
+    }
+    try {
+      var result = await runWebui('media-mkdir', [name]);
+      var output = resultText(result);
+      if (result.code !== 0 && output !== 'exists') {
+        throw new Error(output || t('common.saveFailed'));
+      }
+      input.value = '';
+      await refreshMedia();
+      await saveKey('image.dir', 'media/' + name);
+      await refresh();
+      toast(t('common.saveOk'));
+    } catch (error) {
+      toast(t('common.saveFailed') + '：' + (error && error.message ? error.message : error), true);
+    }
+  }
+
+  function readFileAsDataUrl(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        resolve(String(reader.result || ''));
+      };
+      reader.onerror = function () {
+        reject(reader.error || new Error('read failed'));
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function setUploadProgress(text, percent) {
+    var bar = document.getElementById('uploadProgress');
+    if (text === null) {
+      bar.classList.add('is-hidden');
+      return;
+    }
+    bar.classList.remove('is-hidden');
+    bar.querySelector('.bar').style.width = Math.max(0, Math.min(100, percent)) + '%';
+    bar.querySelector('span').textContent = text;
+  }
+
+  async function uploadFiles(files) {
+    var dir = cfg('image.dir', '');
+    if (!/^media\/[A-Za-z0-9._-]+$/.test(dir)) {
+      toast(t('content.mediaUploadTarget') + '：' + t('content.mediaNone'), true);
+      return;
+    }
+    var images = Array.prototype.slice.call(files).filter(function (file) {
+      return IMAGE_EXTENSIONS.test(file.name || '');
+    });
+    if (!images.length) {
+      toast(t('common.uploadFailed'), true);
+      return;
+    }
+    setBusy(true);
+    var uploaded = 0;
+    for (var i = 0; i < images.length; i++) {
+      var file = images[i];
+      try {
+        var dataUrl = await readFileAsDataUrl(file);
+        var comma = dataUrl.indexOf(',');
+        var base64 = comma >= 0 ? dataUrl.slice(comma + 1) : '';
+        await runWebui('upload-begin', [dir.replace(/^media\//, ''), file.name]);
+        for (var offset = 0; offset < base64.length; offset += UPLOAD_CHUNK) {
+          await runWebui('upload-chunk', [base64.slice(offset, offset + UPLOAD_CHUNK)]);
+          var inner = Math.min(1, (offset + UPLOAD_CHUNK) / Math.max(1, base64.length));
+          setUploadProgress(
+            t('common.uploading') + ' ' + (i + 1) + '/' + images.length + ' · ' + file.name,
+            ((i + inner) / images.length) * 100);
+        }
+        var endResult = await runWebui('upload-end', []);
+        if (resultText(endResult).indexOf('ok') !== 0) {
+          throw new Error(resultText(endResult) || t('common.uploadFailed'));
+        }
+        uploaded++;
+      } catch (error) {
+        try {
+          await runWebui('upload-cancel', []);
+        } catch (ignored) {
+          /* best effort */
+        }
+        toast(t('common.uploadFailed') + '：' + (error && error.message ? error.message : error), true);
+      }
+    }
+    setUploadProgress(uploaded ? t('common.uploadDone') + ' ' + uploaded : null, 100);
+    if (uploaded) {
+      setTimeout(function () {
+        setUploadProgress(null);
+      }, 1600);
+      state.mediaInfo = null;
+      await ensureMedia();
+      await loadPreview(true);
+    }
+    setBusy(false);
+  }
+
+  // ---------------------------------------------------------------- actions
+
+  async function refreshPatchDetail() {
+    try {
+      var result = await runWebui('patch-status', []);
+      var text = (result.stdout || '').trim();
+      if (text) {
+        state.patchText = text.split('\n');
+        renderPatch();
+      }
+    } catch (error) {
+      /* keep the light status */
+    }
+  }
+
+  async function previewOverlay() {
+    var seconds = Math.max(1, Math.min(600, Number(cfg('preview_ms', '8')) || 8));
+    var ms = String(Math.round(seconds * 1000));
+    setBusy(true);
+    try {
+      await runWebui('preview', [ms]);
+      toast(t('home.previewButton') + ' · ' + seconds + ' ' + t('common.seconds'));
+    } catch (error) {
+      toast(t('common.saveFailed') + '：' + (error && error.message ? error.message : error), true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function patchAction(action, silent) {
+    setBusy(true);
+    try {
+      var args = action === 'generate' ? ['generate']
+        : action === 'disable' ? ['disable'] : ['reset'];
+      var result = await runWebui('patch', args);
+      var output = resultText(result);
+      if (!silent) {
+        toast(output ? output.split('\n').slice(-1)[0] : t('common.saveOk'));
+      } else {
+        toast(t('common.saveOk'));
+      }
+      await refresh();
+      refreshPatchDetail();
+    } catch (error) {
+      toast(t('common.saveFailed') + '：' + (error && error.message ? error.message : error), true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function exportLog() {
+    setBusy(true);
+    try {
+      var result = await runWebui('export-log', []);
+      var text = resultText(result);
+      var path = text.split('\n').filter(function (line) {
+        return line.indexOf('/') === 0;
+      }).pop();
+      if (result.code !== 0 || !path) {
+        throw new Error(text || t('advanced.exportFailed'));
+      }
+      document.getElementById('exportLast').textContent =
+        t('advanced.exportLast', { path: path });
+      toast(t('advanced.exportOk', { path: path }));
+    } catch (error) {
+      toast(t('advanced.exportFailed') + '：' + (error && error.message ? error.message : error), true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+
+  function confirmReboot() {
+    openConfirm(t('home.rebootConfirmTitle'), t('home.rebootConfirmBody'), async function () {
+      toast(t('home.rebooting'));
+      try {
+        await runWebui('reboot', ['confirm']);
+      } catch (error) {
+        toast(t('common.saveFailed') + '：' + (error && error.message ? error.message : error), true);
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------- theme
+
+  function applyTheme(theme) {
+    document.documentElement.setAttribute('data-theme', theme);
+    try {
+      localStorage.setItem('bootoverlay-theme', theme);
+    } catch (ignored) {
+      /* private mode */
+    }
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', theme === 'light' ? '#f7f7f7' : '#000000');
+    }
+  }
+
+  function initTheme() {
+    var stored = null;
+    try {
+      stored = localStorage.getItem('bootoverlay-theme');
+    } catch (ignored) {
+      stored = null;
+    }
+    if (!stored) {
+      stored = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+        ? 'dark' : 'light';
+    }
+    applyTheme(stored);
+  }
+
+  // ------------------------------------------------------------------ color
+
+  function parseColor(raw) {
+    var value = String(raw || '').trim();
+    var result = { a: 0, r: 0, g: 0, b: 0 };
+    if (/^#[0-9a-fA-F]{8}$/.test(value)) {
+      result.a = parseInt(value.slice(1, 3), 16);
+      result.r = parseInt(value.slice(3, 5), 16);
+      result.g = parseInt(value.slice(5, 7), 16);
+      result.b = parseInt(value.slice(7, 9), 16);
+    } else if (/^#[0-9a-fA-F]{6}$/.test(value)) {
+      result.a = 255;
+      result.r = parseInt(value.slice(1, 3), 16);
+      result.g = parseInt(value.slice(3, 5), 16);
+      result.b = parseInt(value.slice(5, 7), 16);
+    }
+    return result;
+  }
+
+  function toHex2(number) {
+    var text = Math.max(0, Math.min(255, number)).toString(16).toUpperCase();
+    return text.length < 2 ? '0' + text : text;
+  }
+
+  function composeColor() {
+    var color = parseColor(document.getElementById('bgColor').value + 'FF');
+    var alpha = Number(document.getElementById('bgAlpha').value);
+    return '#' + toHex2(alpha) + toHex2(color.r) + toHex2(color.g) + toHex2(color.b);
+  }
+
+  function updateBackgroundColor() {
+    var parsed = parseColor(cfg('background_color', '#00000000'));
+    document.getElementById('bgColor').value =
+      '#' + toHex2(parsed.r) + toHex2(parsed.g) + toHex2(parsed.b);
+    document.getElementById('bgAlpha').value = String(parsed.a);
+  }
+
+  async function saveBackgroundColor() {
+    var value = composeColor();
+    var ok = await saveKey('background_color', value, { silent: true });
+    if (ok) {
+      toast(t('common.saveOk'));
+    }
+  }
+
+  // ------------------------------------------------------------------- init
+
+  function showTab(name) {
+    document.querySelectorAll('.tab').forEach(function (item) {
+      item.classList.toggle('is-active', item.getAttribute('data-tab') === name);
+    });
+    document.querySelectorAll('.page').forEach(function (page) {
+      page.classList.toggle('is-active', page.getAttribute('data-page') === name);
+    });
+    if (name === 'preview') {
+      ensurePreview(false).then(layoutStage);
+    } else {
+      stopPlayback();
+    }
+    if (name === 'content') {
+      ensureMedia();
+    }
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }
+
+  function bindTabs() {
+    document.querySelectorAll('.tab').forEach(function (tab) {
+      tab.addEventListener('click', function () {
+        showTab(tab.getAttribute('data-tab'));
+      });
+    });
+  }
+
+  function bindControls() {
+    document.querySelectorAll('[data-key]').forEach(function (element) {
+      if (element.classList.contains('segmented')) {
+        element.querySelectorAll('button').forEach(function (button) {
+          button.addEventListener('click', async function () {
+            var key = element.getAttribute('data-key');
+            var value = button.getAttribute('data-value');
+            var previous = cfg(key);
+            if (value === previous) {
+              return;
+            }
+            syncControls(key, value);
+            var ok = await saveKey(key, value);
+            if (!ok) {
+              syncControls(key, previous);
+              return;
+            }
+            onConfigChanged(key);
+          });
+        });
+        return;
+      }
+      if (element.type === 'file') {
+        return;
+      }
+      if (element.type === 'range') {
+        element.addEventListener('input', function () {
+          document.querySelectorAll('[data-value-for="' + element.getAttribute('data-key') + '"]')
+            .forEach(function (label) {
+              label.textContent = element.value;
+            });
+          if (element.getAttribute('data-key').indexOf('image.') === 0) {
+            layoutStage();
+          }
+        });
+        element.addEventListener('change', function () {
+          handleControlChange(element);
+        });
+        return;
+      }
+      if (element.type === 'number') {
+        element.addEventListener('change', function () {
+          handleControlChange(element);
+        });
+        return;
+      }
+      if (element.classList.contains('text')) {
+        element.addEventListener('input', function () {
+          clearTimeout(textTimer);
+          textTimer = setTimeout(function () {
+            handleControlChange(element);
+          }, 700);
+        });
+        return;
+      }
+      element.addEventListener('change', function () {
+        handleControlChange(element);
+      });
+    });
+
+    document.querySelectorAll('[data-picker]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        var key = button.getAttribute('data-key');
+        var options = state.dirs;
+        openOptions(t('content.imageDir'),
+          options, cfg(key), async function (picked) {
+            var ok = await saveKey(key, picked);
+            if (ok) {
+              if (key === 'image.dir') {
+                document.getElementById('imageDirHint').textContent = picked;
+                loadPreview(true);
+              }
+              renderAll();
+            }
+          });
+      });
+    });
+
+    document.querySelectorAll('[data-help]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        var key = button.getAttribute('data-help');
+        var help = (S.help || {})[key];
+        if (help) {
+          openInfoSheet(help.title || key, help.body || '');
+        }
+      });
+    });
+  }
+
+  /** Long press on the logo reveals the otherwise hidden boot animation patch. */
+  function bindLogoLongPress() {
+    var logo = document.getElementById('logo');
+    if (!logo) {
+      return;
+    }
+    var timer = null;
+    var start = function () {
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        timer = null;
+        openPatchSheet();
+      }, 600);
+    };
+    var cancel = function () {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+    logo.addEventListener('pointerdown', start);
+    logo.addEventListener('pointerup', cancel);
+    logo.addEventListener('pointerleave', cancel);
+    logo.addEventListener('pointercancel', cancel);
+    logo.addEventListener('contextmenu', function (event) {
+      event.preventDefault();
+    });
+  }
+
+  function openPatchSheet() {
+    showSheet(t('home.patchTitle'));
+    var body = document.getElementById('sheetBody');
+
+    var warning = document.createElement('div');
+    warning.className = 'patch-warning';
+    warning.textContent = t('home.patchWarning');
+    body.appendChild(warning);
+
+    var intro = document.createElement('div');
+    intro.className = 'help-body';
+    intro.textContent = t('home.patchAsk');
+    body.appendChild(intro);
+
+    var status = document.createElement('pre');
+    status.className = 'log small';
+    status.textContent = (state.patchText || []).join('\n');
+    body.appendChild(status);
+
+    var list = document.createElement('div');
+    list.className = 'sheet-options';
+    var entries = [
+      {
+        label: t('home.patchEnableLoop'),
+        run: function () {
+          enablePatch('loop');
+        }
+      },
+      {
+        label: t('home.patchEnableRepeat'),
+        run: function () {
+          enablePatch('repeat');
+        }
+      },
+      {
+        label: t('home.patchDisable'),
+        run: function () {
+          closeSheet();
+          patchAction('disable');
+        }
+      },
+      {
+        label: t('home.patchReset'),
+        run: function () {
+          closeSheet();
+          patchAction('reset');
+        }
+      }
+    ];
+    entries.forEach(function (entry) {
+      var item = document.createElement('button');
+      item.className = 'option';
+      item.textContent = entry.label;
+      item.addEventListener('click', entry.run);
+      list.appendChild(item);
+    });
+    body.appendChild(list);
+  }
+
+  async function enablePatch(mode) {
+    closeSheet();
+    await saveKey('bootanim_patch_mode', mode, { silent: true });
+    var ok = await saveKey('bootanim_patch', '1', { silent: true });
+    if (ok) {
+      await patchAction('generate', true);
+    }
+  }
+
+  function renderHelpList() {
+    var container = document.getElementById('helpList');
+    container.innerHTML = '';
+    var help = S.help || {};
+    Object.keys(help).forEach(function (key) {
+      if (key.indexOf('bootanim_') === 0) {
+        return;
+      }
+      var item = document.createElement('button');
+      item.className = 'help-item';
+      item.textContent = help[key].title || key;
+      item.addEventListener('click', function () {
+        openInfoSheet(help[key].title || key, help[key].body || '');
+      });
+      container.appendChild(item);
+    });
+  }
+
+  function bindActions() {
+    document.getElementById('previewButton').addEventListener('click', previewOverlay);
+    document.getElementById('reloadButton').addEventListener('click', function () {
+      state.mediaInfo = null;
+      refresh();
+      refreshMedia();
+      toast(t('common.refresh'));
+    });
+    document.getElementById('rebootButton').addEventListener('click', confirmReboot);
+    bindLogoLongPress();
+    document.getElementById('exportLog').addEventListener('click', exportLog);
+    document.getElementById('mediaRefresh').addEventListener('click', function () {
+      refreshMedia();
+      toast(t('common.refresh'));
+    });
+    document.getElementById('createDir').addEventListener('click', createDir);
+    document.getElementById('uploadButton').addEventListener('click', function () {
+      document.getElementById('uploadInput').click();
+    });
+    document.getElementById('uploadInput').addEventListener('change', function (event) {
+      var files = event.target.files;
+      uploadFiles(files).then(function () {
+        event.target.value = '';
+      });
+    });
+    document.getElementById('previewPlay').addEventListener('click', function () {
+      if (preview.playing) {
+        stopPlayback();
+      } else {
+        startPlayback();
+      }
+    });
+    document.getElementById('previewReset').addEventListener('click', async function () {
+      var prefix = 'image.';
+      ['offset_x', 'offset_y'].forEach(function (name) {
+        state.config[prefix + name] = '0';
+        syncControls(prefix + name, '0');
+      });
+      state.config[prefix + 'scale'] = '100';
+      syncControls(prefix + 'scale', '100');
+      layoutStage();
+      await saveKey(prefix + 'offset_x', '0', { silent: true });
+      await saveKey(prefix + 'offset_y', '0', { silent: true });
+      await saveKey(prefix + 'scale', '100', { silent: true });
+      toast(t('common.saveOk'));
+    });
+    document.getElementById('stageBackground').querySelectorAll('button')
+      .forEach(function (button) {
+        button.addEventListener('click', function () {
+          document.getElementById('stageBackground').querySelectorAll('button')
+            .forEach(function (item) {
+              item.classList.toggle('active', item === button);
+            });
+          preview.background = button.getAttribute('data-value');
+          document.getElementById('stage').className =
+            'stage bg-' + preview.background + (preview.frames.length ? ' has-frame' : '');
+        });
+      });
+    document.getElementById('bgColor').addEventListener('change', saveBackgroundColor);
+    document.getElementById('bgAlpha').addEventListener('change', saveBackgroundColor);
+    document.getElementById('bgTransparent').addEventListener('click', function () {
+      document.getElementById('bgAlpha').value = '0';
+      saveBackgroundColor();
+    });
+    document.getElementById('sheetCancel').addEventListener('click', closeSheet);
+    document.getElementById('sheetBackdrop').addEventListener('click', closeSheet);
+    document.getElementById('themeButton').addEventListener('click', function () {
+      var current = document.documentElement.getAttribute('data-theme') || 'light';
+      applyTheme(current === 'light' ? 'dark' : current === 'dark' ? 'amoled' : 'light');
+    });
+  }
+
+  function init() {
+    applyStrings();
+    initTheme();
+    bindTabs();
+    bindControls();
+    bindActions();
+    bindStage();
+    renderHelpList();
+    document.getElementById('stageBackground').querySelectorAll('button')
+      .forEach(function (button) {
+        button.classList.toggle('active', button.getAttribute('data-value') === preview.background);
+      });
+    document.getElementById('stage').className = 'stage bg-' + preview.background;
+    updateBackgroundColor();
+    refresh();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();

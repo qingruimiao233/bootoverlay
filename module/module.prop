@@ -1,0 +1,6 @@
+id=bootoverlay
+name=BootOverlay
+version=v1.0.0
+versionCode=10000
+author=BootOverlay Project
+description=Overlays a custom PNG sequence or MP4 clip on top of the stock boot animation. KernelSU / Magisk / APatch, no APK required.

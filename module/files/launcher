@@ -1,0 +1,249 @@
+#!/system/bin/sh
+# =============================================================================
+#  BootOverlay launcher
+#
+#  Started by post-fs-data.sh (or by service.sh as a fallback). Waits until the
+#  graphics stack is really alive, then exec()s the overlay runtime with
+#  app_process. The runtime jar is a plain dex archive, not an APK.
+#
+#  This script ends with exec(), so its PID becomes the overlay PID and is
+#  written to run/overlay.pid for service.sh/uninstall.sh.
+# =============================================================================
+
+MODDIR=${BOOTOVERLAY_DIR:-}
+if [ -z "$MODDIR" ]; then
+    # Resolve the module directory from this script's own location so a copy of the
+    # module (or an unusual install path) still works.
+    SCRIPT_DIR=$(CDPATH= cd "${0%/*}" 2>/dev/null && pwd)
+    MODDIR=${SCRIPT_DIR%/*}
+fi
+[ -n "$MODDIR" ] || MODDIR=/data/adb/modules/bootoverlay
+CONFIG="$MODDIR/config/overlay.conf"
+RUNTIME="$MODDIR/files/runtime/overlay.jar"
+LOG=${BOOTOVERLAY_LOG:-$MODDIR/log/bootoverlay.log}
+PIDFILE="$MODDIR/run/overlay.pid"
+
+log() {
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] launcher: $*" >> "$LOG"
+}
+
+prop() {
+    /system/bin/getprop "$1" 2>/dev/null
+}
+
+# True once the stock boot animation has finished or Android finished booting.
+boot_finished() {
+    if [ "$(prop sys.boot_completed)" = "1" ]; then
+        return 0
+    fi
+    if [ "$(prop service.bootanim.exit)" = "1" ]; then
+        return 0
+    fi
+    if [ "$(prop init.svc.bootanim)" = "stopped" ]; then
+        return 0
+    fi
+    return 1
+}
+
+# ---------------------------------------------------------------- configuration
+# Only the keys needed before the runtime starts are parsed here. The runtime
+# reads and validates the full file itself.
+ENABLED=1
+WAIT_BOOTANIM=1
+BOOTANIM_TIMEOUT_MS=20000
+SF_TIMEOUT_MS=30000
+CONFIG_WIDTH=0
+CONFIG_HEIGHT=0
+
+if [ -r "$CONFIG" ]; then
+    while IFS='=' read -r key value; do
+        key=$(printf '%s' "$key" | tr -d ' \t\r')
+        value=$(printf '%s' "$value" | tr -d ' \t\r')
+        case "$key" in
+            ''|'#'*|';'*) continue ;;
+            enabled) ENABLED=$value ;;
+            wait_for_bootanim) WAIT_BOOTANIM=$value ;;
+            bootanim_wait_timeout_ms) BOOTANIM_TIMEOUT_MS=$value ;;
+            surfaceflinger_timeout_ms) SF_TIMEOUT_MS=$value ;;
+            fallback_width) CONFIG_WIDTH=$value ;;
+            fallback_height) CONFIG_HEIGHT=$value ;;
+        esac
+    done < "$CONFIG"
+fi
+
+case "$BOOTANIM_TIMEOUT_MS" in ''|*[!0-9]*) BOOTANIM_TIMEOUT_MS=20000 ;; esac
+case "$SF_TIMEOUT_MS" in ''|*[!0-9]*) SF_TIMEOUT_MS=30000 ;; esac
+case "$(printf '%s' "$ENABLED" | tr 'A-Z' 'a-z')" in
+    0|false|no|off) log "module is disabled in the config, not starting"; exit 0 ;;
+esac
+case "$(printf '%s' "$WAIT_BOOTANIM" | tr 'A-Z' 'a-z')" in
+    0|false|no|off) WAIT_BOOTANIM=0 ;;
+    *) WAIT_BOOTANIM=1 ;;
+esac
+
+if [ ! -r "$RUNTIME" ]; then
+    log "runtime jar is missing or unreadable: $RUNTIME"
+    exit 1
+fi
+
+# Publish the PID before the (possibly long) wait below: service.sh uses it to tell
+# "still waiting for the boot animation" apart from "never started", and must not
+# start a second overlay in the meantime.
+mkdir -p "$MODDIR/run" 2>/dev/null
+printf '%s' "$$" > "$PIDFILE" 2>/dev/null
+
+# ---------------------------------------------------------------- wait for graphics
+waited=0
+while [ "$(prop init.svc.surfaceflinger)" != "running" ]; do
+    if boot_finished; then
+        log "boot finished before SurfaceFlinger was ready, giving up"
+        exit 0
+    fi
+    if [ "$waited" -ge "$SF_TIMEOUT_MS" ]; then
+        log "SurfaceFlinger did not start within ${SF_TIMEOUT_MS}ms, giving up"
+        exit 1
+    fi
+    sleep 0.1
+    waited=$((waited + 100))
+done
+log "SurfaceFlinger is running (waited ${waited}ms)"
+
+# Creating a SurfaceControl before the boot animation owns a surface can race
+# SurfaceFlinger service registration, so by default the overlay waits for the
+# animation itself. That also makes the overlay show up at the right moment.
+if [ "$WAIT_BOOTANIM" = "1" ]; then
+    bootanim_seen=0
+    waited=0
+    while [ "$bootanim_seen" = "0" ]; do
+        if [ "$(prop init.svc.bootanim)" = "running" ]; then
+            bootanim_seen=1
+            break
+        fi
+        if boot_finished; then
+            log "boot animation already finished before the overlay started"
+            exit 0
+        fi
+        if [ "$waited" -ge "$BOOTANIM_TIMEOUT_MS" ]; then
+            log "no boot animation after ${BOOTANIM_TIMEOUT_MS}ms, starting anyway"
+            sleep 1
+            break
+        fi
+        sleep 0.1
+        waited=$((waited + 100))
+    done
+    if [ "$bootanim_seen" = "1" ]; then
+        log "boot animation is running (waited ${waited}ms)"
+    fi
+fi
+
+# ---------------------------------------------------------------- pick app_process
+abilist=$(prop ro.product.cpu.abilist)
+[ -n "$abilist" ] || abilist=$(prop ro.product.cpu.abi)
+abi=${abilist%%,*}
+[ -n "$abi" ] || abi=arm64-v8a
+
+if [ -x /system/bin/app_process64 ] && { [ "$abi" = "arm64-v8a" ] || [ "$abi" = "x86_64" ]; }; then
+    APP=/system/bin/app_process64
+    LIBDIR=lib64
+else
+    if [ -x /system/bin/app_process32 ]; then
+        APP=/system/bin/app_process32
+    else
+        APP=/system/bin/app_process
+    fi
+    LIBDIR=lib
+fi
+if [ ! -x "$APP" ]; then
+    log "no usable app_process binary found"
+    exit 1
+fi
+
+# ---------------------------------------------------------------- display hints
+# The runtime asks SurfaceFlinger for the real panel size. On Android 14+ that only
+# works with the physical display id, which is read here from SurfaceFlinger's own
+# dump. The size below is a fallback for firmwares where that query fails, so it
+# must never silently disagree with the panel: config value -> DRM mode -> fb0.
+FB_WIDTH=$CONFIG_WIDTH
+FB_HEIGHT=$CONFIG_HEIGHT
+case "$FB_WIDTH$FB_HEIGHT" in
+    ''|*[!0-9]*) FB_WIDTH=0; FB_HEIGHT=0 ;;
+esac
+
+if [ "$FB_WIDTH" -lt 240 ] || [ "$FB_HEIGHT" -lt 240 ]; then
+    # /sys/class/drm/card0-DSI-1/modes: "1220x2712x120vid"
+    for mode_file in /sys/class/drm/card*/modes; do
+        [ -r "$mode_file" ] || continue
+        mode_line=$(head -n 1 "$mode_file" 2>/dev/null)
+        case "$mode_line" in
+            [0-9]*x[0-9]*)
+                drm_width=${mode_line%%x*}
+                drm_rest=${mode_line#*x}
+                drm_height=${drm_rest%%x*}
+                case "$drm_width$drm_height" in
+                    ''|*[!0-9]*) ;;
+                    *)
+                        if [ "$drm_width" -ge 240 ] && [ "$drm_height" -ge 240 ] \
+                                && [ "$drm_width" -le 8192 ] && [ "$drm_height" -le 8192 ]; then
+                            FB_WIDTH=$drm_width
+                            FB_HEIGHT=$drm_height
+                            break
+                        fi
+                        ;;
+                esac
+                ;;
+        esac
+    done
+fi
+
+if [ "$FB_WIDTH" -lt 240 ] || [ "$FB_HEIGHT" -lt 240 ]; then
+    # Legacy framebuffer node, still present on some older kernels.
+    fbsize=$(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null)
+    case "$fbsize" in
+        [0-9]*,[0-9]*)
+            fb_width=${fbsize%,*}
+            fb_height=${fbsize#*,}
+            case "$fb_width$fb_height" in
+                *[!0-9]*) ;;
+                *)
+                    if [ "$fb_width" -ge 240 ] && [ "$fb_height" -ge 240 ] \
+                            && [ "$fb_height" -le 8192 ]; then
+                        FB_WIDTH=$fb_width
+                        FB_HEIGHT=$fb_height
+                    fi
+                    ;;
+            esac
+            ;;
+    esac
+fi
+[ "$FB_WIDTH" -ge 240 ] || FB_WIDTH=1080
+[ "$FB_HEIGHT" -ge 240 ] || FB_HEIGHT=2400
+
+# Physical display id, needed by SurfaceControl.getDynamicDisplayInfo(long) on API 34+.
+DISPLAY_ID=$(/system/bin/dumpsys SurfaceFlinger --display-id 2>/dev/null \
+    | head -n 1 | cut -d' ' -f2)
+case "$DISPLAY_ID" in
+    ''|*[!0-9]*) DISPLAY_ID=0 ;;
+esac
+
+# ---------------------------------------------------------------- start the runtime
+log "starting runtime: app=$APP abi=$abi screen=${FB_WIDTH}x${FB_HEIGHT} displayId=$DISPLAY_ID"
+
+LD_LIBRARY_PATH="/system/$LIBDIR:/system/$LIBDIR/hw:/vendor/$LIBDIR:/vendor/$LIBDIR/egl:/vendor/$LIBDIR/hw"
+export LD_LIBRARY_PATH
+export ANDROID_ROOT=/system
+export ANDROID_DATA=/data
+export CLASSPATH="$RUNTIME"
+# app_process started outside zygote needs the compatibility memory layout disabled.
+export NO_ADDR_COMPAT_LAYOUT_FIXUP=1
+
+exec "$APP" /system/bin --nice-name=bootoverlay.overlay bootoverlay.Main \
+    --module "$MODDIR" \
+    --config "$CONFIG" \
+    --log "$LOG" \
+    --width "$FB_WIDTH" \
+    --height "$FB_HEIGHT" \
+    --display-id "$DISPLAY_ID"
+
+# exec() only returns on failure.
+log "exec of $APP failed"
+exit 127

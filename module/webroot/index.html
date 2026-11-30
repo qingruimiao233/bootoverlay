@@ -1,0 +1,519 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="#f7f7f7" />
+  <title>BootOverlay</title>
+  <link rel="stylesheet" type="text/css" href="/internal/insets.css" />
+  <link rel="stylesheet" href="assets/style.css?v=@VERSION@" />
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo" id="logo" role="button" aria-label="BootOverlay">
+        <img src="assets/logo.png" alt="" />
+      </div>
+      <div class="brand-text">
+        <h1 data-t="app.name"></h1>
+        <p><span id="versionText"></span><span class="sep">·</span><span id="screenText"></span></p>
+      </div>
+    </div>
+    <button id="themeButton" class="icon-button" aria-label="theme">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+        <path d="M12 3.6v2.2M12 18.2v2.2M4.2 12H6.4M17.6 12h2.2M6.5 6.5l1.6 1.6M15.9 15.9l1.6 1.6M17.5 6.5l-1.6 1.6M8.1 15.9l-1.6 1.6" />
+        <circle cx="12" cy="12" r="3.6" />
+      </svg>
+    </button>
+  </header>
+
+  <main id="pages">
+    <!-- ============================ 状态 ============================ -->
+    <section class="page is-active" data-page="home">
+      <div class="hero card">
+        <div class="hero-head">
+          <div class="hero-title" data-t="home.heroTitle"></div>
+          <span id="runChip" class="chip"></span>
+        </div>
+        <div class="hero-sub" data-t="home.heroSub"></div>
+        <div class="hero-meta">
+          <div><span data-t="home.labelScreen"></span><b id="metaScreen">—</b></div>
+          <div><span data-t="home.labelImage"></span><b id="metaImage">—</b></div>
+        </div>
+        <div class="hero-note" id="lastRunText"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title" data-t="home.quickTitle"></div>
+        <div class="row">
+          <div class="row-text">
+            <div class="label" data-t="home.previewLabel"></div>
+            <div class="hint" data-t="home.previewHint"></div>
+          </div>
+          <div class="row-action">
+            <input id="previewMs" class="number" type="number" min="1" max="600" step="1" data-key="preview_ms" />
+            <button id="previewButton" class="button" data-t="home.previewButton"></button>
+          </div>
+        </div>
+        <div class="row">
+          <div class="row-text">
+            <div class="label" data-t="home.reloadLabel"></div>
+            <div class="hint" data-t="home.reloadHint"></div>
+          </div>
+          <button id="reloadButton" class="button secondary" data-t="home.reloadButton"></button>
+        </div>
+        <div class="row">
+          <div class="row-text">
+            <div class="label" data-t="home.rebootLabel"></div>
+            <div class="hint" data-t="home.rebootHint"></div>
+          </div>
+          <button id="rebootButton" class="button secondary" data-t="home.rebootButton"></button>
+        </div>
+      </div>
+
+
+    </section>
+
+    <!-- ============================ 内容 ============================ -->
+    <section class="page" data-page="content">
+      <div class="card">
+        <div class="card-title" data-t="content.imageTitle"></div>
+        <div class="row">
+          <div class="row-text">
+            <div class="label" data-t="content.imageEnable"></div>
+            <div class="hint" data-t="content.imageEnableHint"></div>
+          </div>
+          <label class="switch"><input type="checkbox" data-key="image.enabled" /><span></span></label>
+        </div>
+        <div class="row" data-show-if="image.enabled=1">
+          <div class="row-text">
+            <div class="label" data-t="content.imageDir"></div>
+            <div class="hint" id="imageDirHint">—</div>
+          </div>
+          <button class="button secondary" data-picker="dirs" data-key="image.dir" data-t="content.imagePick"></button>
+        </div>
+        <div class="row" data-show-if="image.enabled=1">
+          <div class="row-text">
+            <div class="label-line">
+              <div class="label" data-t="content.imageFps"></div>
+              <button class="help-button" data-help="image.fps" aria-label="help">i</button>
+            </div>
+            <div class="hint" data-t="content.imageFpsHint"></div>
+          </div>
+          <input class="number" type="number" min="1" max="240" step="1" data-key="image.fps" />
+        </div>
+        <div class="row" data-show-if="image.enabled=1">
+          <div class="row-text">
+            <div class="label" data-t="content.imageLoop"></div>
+            <div class="hint" data-t="content.imageLoopHint"></div>
+          </div>
+          <label class="switch"><input type="checkbox" data-key="image.loop" /><span></span></label>
+        </div>
+        <div class="row seg-row" data-show-if="image.enabled=1">
+          <div class="row-text">
+            <div class="label-line">
+              <div class="label" data-t="content.imageFit"></div>
+              <button class="help-button" data-help="image.fit" aria-label="help">i</button>
+            </div>
+          </div>
+          <div class="segmented" data-key="image.fit">
+            <button data-value="contain" data-t="content.fitContain"></button>
+            <button data-value="cover" data-t="content.fitCover"></button>
+            <button data-value="stretch" data-t="content.fitStretch"></button>
+            <button data-value="original" data-t="content.fitOriginal"></button>
+          </div>
+        </div>
+        <div class="row" data-show-if="image.enabled=1">
+          <div class="row-text">
+            <div class="label" data-t="content.imageScale"></div>
+            <div class="hint" data-t="content.imageScaleHint"></div>
+          </div>
+          <input class="number" type="number" min="10" max="400" step="1" data-key="image.scale" />
+        </div>
+        <div class="row" data-show-if="image.enabled=1">
+          <div class="row-text">
+            <div class="label" data-t="content.imageOffsetX"></div>
+            <div class="hint" data-t="content.imageOffsetXHint"></div>
+          </div>
+          <input class="number" type="number" min="-4096" max="4096" step="1" data-key="image.offset_x" />
+        </div>
+        <div class="row" data-show-if="image.enabled=1">
+          <div class="row-text">
+            <div class="label" data-t="content.imageOffsetY"></div>
+            <div class="hint" data-t="content.imageOffsetYHint"></div>
+          </div>
+          <input class="number" type="number" min="-4096" max="4096" step="1" data-key="image.offset_y" />
+        </div>
+        <div class="row" data-show-if="image.enabled=1">
+          <div class="row-text">
+            <div class="label-line">
+              <div class="label" data-t="content.imageAlpha"></div>
+              <button class="help-button" data-help="image.alpha" aria-label="help">i</button>
+            </div>
+            <div class="hint" data-t="content.imageAlphaHint"></div>
+          </div>
+          <input class="number" type="number" min="0" max="100" step="1" data-key="image.alpha" />
+        </div>
+        <div class="row" data-show-if="image.enabled=1">
+          <div class="row-text">
+            <div class="label-line">
+              <div class="label" data-t="content.imageBrightness"></div>
+              <button class="help-button" data-help="image.brightness" aria-label="help">i</button>
+            </div>
+            <div class="hint" data-t="content.imageBrightnessHint"></div>
+          </div>
+          <input class="number" type="number" min="0" max="200" step="1" data-key="image.brightness" />
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title" data-t="content.mediaTitle"></div>
+        <div class="row">
+          <div class="row-text">
+            <div class="label" data-t="content.mediaDirs"></div>
+            <div class="hint" id="mediaSummary">—</div>
+          </div>
+          <button id="mediaRefresh" class="button secondary" data-t="common.refresh"></button>
+        </div>
+        <div class="media-list" id="mediaList"></div>
+        <div class="row">
+          <div class="row-text">
+            <div class="label" data-t="content.mediaNewDir"></div>
+          </div>
+          <div class="row-action">
+            <input id="newDirName" class="text compact" type="text" data-t-placeholder="content.mediaNewDirPlaceholder" />
+            <button id="createDir" class="button" data-t="content.mediaCreate"></button>
+          </div>
+        </div>
+        <div class="row">
+          <div class="row-text">
+            <div class="label" data-t="content.mediaUpload"></div>
+            <div class="hint" data-t="content.mediaUploadHint"></div>
+            <div class="hint" id="uploadTarget">—</div>
+          </div>
+          <div class="row-action">
+            <input id="uploadInput" type="file" accept="image/*" multiple hidden />
+            <button id="uploadButton" class="button" data-t="content.mediaUpload"></button>
+          </div>
+        </div>
+        <div id="uploadProgress" class="upload-progress is-hidden"><div class="bar"></div><span></span></div>
+      </div>
+
+    </section>
+
+    <!-- ============================ 预览 ============================ -->
+    <section class="page" data-page="preview">
+      <div class="card">
+        <div class="card-title" data-t="preview.title"></div>
+        <div class="stage-wrap">
+          <div class="stage" id="stage">
+            <img id="stageFrame" alt="" draggable="false" />
+            <div class="stage-empty" id="stageEmpty" data-t="preview.noFrames"></div>
+          </div>
+        </div>
+        <div class="row">
+          <div class="row-text"><div class="hint" id="previewInfo">—</div></div>
+          <div class="row-action">
+            <button id="previewPlay" class="button secondary" data-t="preview.play"></button>
+          </div>
+        </div>
+        <div class="row">
+          <div class="row-text"><div class="hint" data-t="preview.hint"></div></div>
+          <button id="previewReset" class="button ghost" data-t="preview.reset"></button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title" data-t="content.imageTitle"></div>
+        <div class="row seg-row">
+          <div class="segmented" data-key="image.fit">
+            <button data-value="contain" data-t="content.fitContain"></button>
+            <button data-value="cover" data-t="content.fitCover"></button>
+            <button data-value="stretch" data-t="content.fitStretch"></button>
+            <button data-value="original" data-t="content.fitOriginal"></button>
+          </div>
+        </div>
+        <div class="row">
+          <div class="row-text"><div class="label" data-t="content.imageScale"></div></div>
+          <input class="number" type="number" min="10" max="400" step="1" data-key="image.scale" />
+        </div>
+        <div class="row">
+          <div class="row-text"><div class="label" data-t="content.imageOffsetX"></div></div>
+          <input class="number" type="number" min="-4096" max="4096" step="1" data-key="image.offset_x" />
+        </div>
+        <div class="row">
+          <div class="row-text"><div class="label" data-t="content.imageOffsetY"></div></div>
+          <input class="number" type="number" min="-4096" max="4096" step="1" data-key="image.offset_y" />
+        </div>
+        <div class="row">
+          <div class="row-text"><div class="label" data-t="content.imageAlpha"></div></div>
+          <input class="number" type="number" min="0" max="100" step="1" data-key="image.alpha" />
+        </div>
+        <div class="row">
+          <div class="row-text"><div class="label" data-t="content.imageBrightness"></div></div>
+          <input class="number" type="number" min="0" max="200" step="1" data-key="image.brightness" />
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title" data-t="preview.background"></div>
+        <div class="row seg-row">
+          <div class="segmented" id="stageBackground">
+            <button data-value="boot" data-t="preview.backgroundBoot"></button>
+            <button data-value="black" data-t="preview.backgroundBlack"></button>
+            <button data-value="light" data-t="preview.backgroundLight"></button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================ 时序 ============================ -->
+    <section class="page" data-page="timing">
+      <div class="card">
+        <div class="card-title" data-t="timing.startTitle"></div>
+        <div class="row">
+          <div class="row-text">
+            <div class="label-line">
+              <div class="label" data-t="timing.waitBoot"></div>
+              <button class="help-button" data-help="wait_for_bootanim" aria-label="help">i</button>
+            </div>
+            <div class="hint" data-t="timing.waitBootHint"></div>
+          </div>
+          <label class="switch"><input type="checkbox" data-key="wait_for_bootanim" /><span></span></label>
+        </div>
+        <div class="row">
+          <div class="row-text">
+            <div class="label-line">
+              <div class="label" data-t="timing.waitTimeout"></div>
+              <button class="help-button" data-help="wait_bootanim_timeout" aria-label="help">i</button>
+            </div>
+            <div class="hint" data-t="timing.waitTimeoutHint"></div>
+          </div>
+          <input class="number" type="number" min="0" max="300000" step="1000" data-key="bootanim_wait_timeout_ms" />
+        </div>
+        <div class="row">
+          <div class="row-text">
+            <div class="label" data-t="timing.sfTimeout"></div>
+            <div class="hint" data-t="timing.sfTimeoutHint"></div>
+          </div>
+          <input class="number" type="number" min="1000" max="300000" step="1000" data-key="surfaceflinger_timeout_ms" />
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title" data-t="timing.afterTitle"></div>
+        <div class="row seg-row">
+          <div class="row-text">
+            <div class="label-line">
+              <div class="label" data-t="timing.afterBehavior"></div>
+              <button class="help-button" data-help="after_boot" aria-label="help">i</button>
+            </div>
+          </div>
+          <div class="segmented" data-key="after_boot">
+            <button data-value="stop" data-t="timing.afterStop"></button>
+            <button data-value="finish" data-t="timing.afterFinish"></button>
+            <button data-value="time" data-t="timing.afterTime"></button>
+            <button data-value="frames" data-t="timing.afterFrames"></button>
+          </div>
+        </div>
+        <div class="row" data-show-if="after_boot=time,finish">
+          <div class="row-text">
+            <div class="label-line">
+              <div class="label" data-t="timing.afterMs"></div>
+              <button class="help-button" data-help="after_boot_ms" aria-label="help">i</button>
+            </div>
+            <div class="hint" data-t="timing.afterMsHint"></div>
+          </div>
+          <input class="number" type="number" min="0" max="600000" step="500" data-key="after_boot_ms" />
+        </div>
+        <div class="row" data-show-if="after_boot=frames">
+          <div class="row-text">
+            <div class="label-line">
+              <div class="label" data-t="timing.afterFramesCount"></div>
+              <button class="help-button" data-help="after_boot_frames" aria-label="help">i</button>
+            </div>
+            <div class="hint" data-t="timing.afterFramesHint"></div>
+          </div>
+          <input class="number" type="number" min="0" max="100000" step="10" data-key="after_boot_frames" />
+        </div>
+        <div class="row">
+          <div class="row-text">
+            <div class="label-line">
+              <div class="label" data-t="timing.holdMs"></div>
+              <button class="help-button" data-help="hold_ms" aria-label="help">i</button>
+            </div>
+            <div class="hint" data-t="timing.holdMsHint"></div>
+          </div>
+          <input class="number" type="number" min="0" max="60000" step="100" data-key="hold_ms" />
+        </div>
+        <div class="row">
+          <div class="row-text">
+            <div class="label-line">
+              <div class="label" data-t="timing.maxDuration"></div>
+              <button class="help-button" data-help="max_duration_ms" aria-label="help">i</button>
+            </div>
+            <div class="hint" data-t="timing.maxDurationHint"></div>
+          </div>
+          <input class="number" type="number" min="0" max="3600000" step="1000" data-key="max_duration_ms" />
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title" data-t="timing.layerTitle"></div>
+        <div class="row">
+          <div class="row-text">
+            <div class="label-line">
+              <div class="label" data-t="timing.hardwareCanvas"></div>
+              <button class="help-button" data-help="hardware_canvas" aria-label="help">i</button>
+            </div>
+            <div class="hint" data-t="timing.hardwareCanvasHint"></div>
+          </div>
+          <label class="switch"><input type="checkbox" data-key="hardware_canvas" /><span></span></label>
+        </div>
+        <div class="row">
+          <div class="row-text">
+            <div class="label-line">
+              <div class="label" data-t="timing.background"></div>
+              <button class="help-button" data-help="background_color" aria-label="help">i</button>
+            </div>
+            <div class="hint" data-t="timing.backgroundHint"></div>
+          </div>
+          <div class="row-action">
+            <input id="bgColor" class="color" type="color" value="#000000" aria-label="background" />
+            <button id="bgTransparent" class="button ghost" data-t="timing.backgroundTransparent"></button>
+          </div>
+        </div>
+        <div class="row">
+          <div class="row-text">
+            <div class="label" data-t="timing.backgroundAlpha"></div>
+            <div class="hint" data-t="timing.backgroundAlphaHint"></div>
+          </div>
+          <input id="bgAlpha" class="number" type="number" min="0" max="255" step="1" value="0" />
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================ 高级 ============================ -->
+    <section class="page" data-page="advanced">
+      <div class="card">
+        <div class="card-title" data-t="advanced.moduleTitle"></div>
+        <div class="row">
+          <div class="row-text">
+            <div class="label" data-t="advanced.enabled"></div>
+            <div class="hint" data-t="advanced.enabledHint"></div>
+          </div>
+          <label class="switch"><input type="checkbox" data-key="enabled" /><span></span></label>
+        </div>
+        <div class="row">
+          <div class="row-text">
+            <div class="label" data-t="advanced.debug"></div>
+            <div class="hint" data-t="advanced.debugHint"></div>
+          </div>
+          <label class="switch"><input type="checkbox" data-key="debug" /><span></span></label>
+        </div>
+        <div class="row">
+          <div class="row-text">
+            <div class="label" data-t="advanced.fallbackW"></div>
+            <div class="hint" data-t="advanced.fallbackWHint"></div>
+          </div>
+          <input class="number" type="number" min="240" max="8192" step="1" data-key="fallback_width" />
+        </div>
+        <div class="row">
+          <div class="row-text"><div class="label" data-t="advanced.fallbackH"></div></div>
+          <input class="number" type="number" min="240" max="8192" step="1" data-key="fallback_height" />
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title" data-t="advanced.exportTitle"></div>
+        <div class="row">
+          <div class="row-text">
+            <div class="hint" data-t="advanced.exportHint"></div>
+            <div class="hint" id="exportSource">—</div>
+            <div class="hint" id="exportLast"></div>
+          </div>
+        </div>
+        <div class="row actions">
+          <button id="exportLog" class="button" data-t="advanced.exportButton"></button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title" data-t="advanced.helpTitle"></div>
+        <div class="help-list" id="helpList"></div>
+        <div class="card-foot" data-t="advanced.helpHint"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title" data-t="advanced.aboutTitle"></div>
+        <div class="row">
+          <div class="row-text"><div class="label" data-t="advanced.aboutVersion"></div><div class="hint" id="aboutVersion">—</div></div>
+        </div>
+        <div class="row">
+          <div class="row-text"><div class="label" data-t="advanced.aboutDir"></div><div class="hint" id="aboutDir">—</div></div>
+        </div>
+        <div class="card-foot" data-t="advanced.aboutFoot"></div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar">
+    <button class="tab is-active" data-tab="home">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4v-5H9v5H5a1 1 0 0 1-1-1z" />
+      </svg>
+      <span data-t="tabs.home"></span>
+    </button>
+    <button class="tab" data-tab="content">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4.5" width="17" height="15" rx="3" />
+        <circle cx="9" cy="10" r="1.6" />
+        <path d="m5 17 4.2-4.2a1.5 1.5 0 0 1 2.1 0L18 19" />
+      </svg>
+      <span data-t="tabs.content"></span>
+    </button>
+    <button class="tab" data-tab="preview">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6.5" y="2.8" width="11" height="18.4" rx="2.6" />
+        <path d="M11 5.4h2" />
+        <circle cx="12" cy="12.6" r="2.2" />
+      </svg>
+      <span data-t="tabs.preview"></span>
+    </button>
+    <button class="tab" data-tab="timing">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="8" />
+        <path d="M12 8v4.4l2.8 1.8" />
+      </svg>
+      <span data-t="tabs.timing"></span>
+    </button>
+    <button class="tab" data-tab="advanced">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+        <path d="M5 7h14M5 12h14M5 17h14" />
+        <circle cx="9" cy="7" r="1.8" fill="var(--card)" />
+        <circle cx="15" cy="12" r="1.8" fill="var(--card)" />
+        <circle cx="8" cy="17" r="1.8" fill="var(--card)" />
+      </svg>
+      <span data-t="tabs.advanced"></span>
+    </button>
+  </nav>
+
+  <div id="sheetBackdrop" class="sheet-backdrop"></div>
+  <div id="sheet" class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-handle"></div>
+    <div class="sheet-title" id="sheetTitle"></div>
+    <div class="sheet-body" id="sheetBody"></div>
+    <div class="sheet-actions">
+      <button id="sheetCancel" class="button secondary" data-t="common.cancel"></button>
+      <button id="sheetConfirm" class="button danger is-hidden" data-t="common.confirm"></button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status"></div>
+</div>
+<script src="assets/strings.js?v=@VERSION@"></script>
+<script src="assets/app.js?v=@VERSION@"></script>
+</body>
+</html>

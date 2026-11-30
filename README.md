@@ -104,16 +104,80 @@ docs/       文案总表（WebUI 所有文字）
 
 ## 构建
 
-需要 JDK 17、Android SDK `android.jar`（API 34）、`d8`、Android NDK：
+不需要 Gradle、不需要 Android Studio 工程：脚本只调用 `javac`、`java`（跑 d8）、`clang`
+和 Python，把源码打包成一个可刷入的 zip。
+
+### 需要的工具
+
+| 工具 | 版本 | 用途 |
+|---|---|---|
+| JDK | 17 | 编译 `runtime/src` 里的 Java 运行时 |
+| Android SDK Platform | API 34 | 只需要其中的 `android.jar` 作为编译类路径 |
+| d8 | Android SDK build-tools 34 | 把 `.class` 转成 `classes.dex` |
+| Android NDK | r27（自带 clang） | 编译 `native/daemonize.c` 的四个 ABI |
+| Python | 3.8+ | 打包 zip（`tools/package.py`） |
+
+### Windows（PowerShell）
 
 ```powershell
-$env:JAVA_HOME="..."; $env:ANDROID_JAR="..."; $env:D8_JAR="..."; $env:ANDROID_NDK_HOME="..."
+cd D:\path\to\bootoverlay
+
+$env:JAVA_HOME        = "C:\path\to\jdk-17"
+$env:ANDROID_JAR      = "C:\path\to\platforms\android-34\android.jar"
+$env:D8_JAR           = "C:\path\to\build-tools\34.0.0\lib\d8.jar"
+$env:ANDROID_NDK_HOME = "C:\path\to\android-ndk-r27d"
+
 pwsh tools/build.ps1
 ```
 
-产物在 `dist/BootOverlay-v1.0.0.zip`；`tools/tests/` 里有主机单测和安装/启动脚本工具
+`tools/build.ps1` 支持的参数：
 
-## 已知限制
+| 参数 | 作用 |
+|---|---|
+| `-DistDir <目录>` | 指定 zip 输出目录（默认 `dist`） |
+| `-SkipTests` | 跳过主机单测，只打包 |
+| `-KeepStage` | 保留 `build/stage` 暂存目录，方便检查打包内容 |
+
+### Linux / macOS
+
+```bash
+export JAVA_HOME=/path/to/jdk-17
+export ANDROID_JAR=/path/to/android-34/android.jar
+export D8_JAR=/path/to/build-tools/34.0.0/lib/d8.jar
+export ANDROID_NDK_HOME=/path/to/android-ndk-r27d
+
+bash tools/build.sh
+```
+
+### 在 VS Code 里构建
+
+1. 用 VS Code 打开仓库根目录（有 `README.md` 的那一层）。
+2. 打开终端（`Ctrl+``），先按上面的方式设置 4 个环境变量（Windows 用的是 `$env:XXX`）。
+3. 运行 `pwsh tools/build.ps1`，或者右键 `tools/build.ps1` → **Run with PowerShell**。
+
+环境变量只在当前终端窗口有效，关掉终端后要重新设置；想省事可以把它写进 PowerShell
+的 `$PROFILE`，或者在本机建一个只给自己用的构建脚本。
+
+### 产物
+
+| 路径 | 内容 |
+|---|---|
+| `dist/BootOverlay-v1.0.0.zip` | 可刷入的模块包（发布用） |
+| `build/artifacts/overlay.jar` | 运行时的 dex jar |
+| `build/native/daemonize.*` | 4 个 ABI 的守护进程 helper |
+| `build/stage/` | 打包暂存目录（`-KeepStage` 才保留） |
+
+构建顺序：`javac` → 主机单测 → `d8` → `clang`（4 ABI）→ 复制 `module/` 到暂存目录 →
+`tools/package.py` 生成确定性 zip。`build/` 和 `dist/` 都已在 `.gitignore` 里，不会进仓库。
+
+### 测试
+
+```bash
+bash tools/tests/launcher-harness.sh .        # 启动脚本
+bash tools/tests/customize-harness.sh <解压后的模块目录>  # 安装脚本
+```
+
+## 已知限制## 已知限制
 
 - **视频素材不支持**：`MediaPlayer` / `MediaMetadataRetriever` 需要 Android `Context`，`app_process` 环境拿不到（会抛弃 NPE），因此视频相关代码已移除。视频预览只在电脑浏览器里有意义
 

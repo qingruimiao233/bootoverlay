@@ -24,7 +24,6 @@
 - Android 8.0 及以上
 - （真机实测 Android 16 / HyperOS，1220×2712，设备代号peridot）
 - 已安装 Magisk / KernelSU / APatch 之一
-- 开机动画位于 `system/product/media`、`system/media`、`oem/media` 等标准位置（补丁只支持这些目录）
 
 ## 安装
 
@@ -75,6 +74,7 @@
 
 > ⚠️ **该项目还没有得到完整测试**
 > 补丁入口默认隐藏：**长按左上角图标**才会弹出「原开机动画补丁」面板
+>  开机动画位于 `system/product/media`、`system/media`、`oem/media` 等标准位置（补丁只支持这些目录）
 
 ### 这个东西是我想自定义动画时长弄的目前还没弄好
 

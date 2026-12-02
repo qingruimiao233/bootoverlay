@@ -151,11 +151,21 @@
 | `content.playlistSave` | 保存 |
 | `content.playlistSaved` | 播放列表已保存 |
 | `content.playlistSaveFailed` | 播放列表保存失败 |
+| `content.playlistPreview` | 预览 |
 
 ## 预览页（preview）
 
 | 键 | 文本 |
 | --- | --- |
+| `preview.sourceTitle` | 预览内容 |
+| `preview.sourceLabel` | 当前预览 |
+| `preview.sourcePick` | 选择 |
+| `preview.sourceHint` | 可以预览图片序列、播放列表里的任意一段，或按列表顺序全部播放（跳过“开机后等待”的延迟） |
+| `preview.sourceImage` | 图片序列（{dir}） |
+| `preview.sourceItem` | {source} |
+| `preview.sourceAll` | 全部序列（{count} 段） |
+| `preview.sourceEmpty` | 播放列表为空，请先在“内容”页添加动画 |
+| `preview.seqInfo` | {label} · {count} 帧 · {fps} fps |
 | `preview.title` | 画面预览 |
 | `preview.hint` | 拖动画面调整位置；用滑块调整缩放、不透明度与亮度。这里的预览是近似效果，最终以开机实际画面为准。 |
 | `preview.play` | 播放序列 |

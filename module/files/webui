@@ -527,25 +527,66 @@ cmd_preview_frame() {
 
 # Copies the whole sequence into webroot/pv in one go and prints the URL array.
 cmd_preview_frames() {
-    dir=$(resolve_media_dir "${1:-}") || { echo "invalid directory" >&2; exit 10; }
-    [ -d "$dir" ] || { echo "directory not found" >&2; exit 11; }
+    spec=${1:-}
+    src=$(resolve_media_file "$spec") || { echo "invalid path" >&2; exit 10; }
+    [ -e "$src" ] || { echo "source not found" >&2; exit 11; }
     out="$MODDIR/webroot/pv"
+    rm -rf "$out"
     mkdir -p "$out" 2>/dev/null || { echo "cannot create $out" >&2; exit 13; }
-    # Bulk copy (one cp) and one stat pass: per-file forks made this take seconds.
-    cp -f "$dir"/*.png "$dir"/*.PNG "$dir"/*.jpg "$dir"/*.JPG \
-        "$dir"/*.jpeg "$dir"/*.JPEG "$dir"/*.webp "$dir"/*.WEBP "$out"/ 2>/dev/null
-    chmod 0644 "$out"/* 2>/dev/null
-    stat -c '%n|%s' "$dir"/*.png "$dir"/*.PNG "$dir"/*.jpg "$dir"/*.JPG \
-        "$dir"/*.jpeg "$dir"/*.JPEG "$dir"/*.webp "$dir"/*.WEBP 2>/dev/null \
-        | awk -F'|' 'BEGIN { printf "["; first = 1 }
-            {
-                name = $1
-                sub(/.*\//, "", name)
+    # Cache busting for the browser: the pv files are rewritten for every source.
+    token="$$-$(date +%s)"
+
+    if [ -d "$src" ]; then
+        # Bulk copy (one cp) and one stat pass: per-file forks made this take seconds.
+        cp -f "$src"/*.png "$src"/*.PNG "$src"/*.jpg "$src"/*.JPG \
+            "$src"/*.jpeg "$src"/*.JPEG "$src"/*.webp "$src"/*.WEBP "$out"/ 2>/dev/null
+        chmod 0644 "$out"/* 2>/dev/null
+        fps=$(config_value image.fps)
+        case "$fps" in ''|*[!0-9]*) fps=15 ;; esac
+        frames=$(ls "$out" 2>/dev/null | awk 'BEGIN { printf "["; first = 1 }
+            /\.(png|PNG|jpg|JPG|jpeg|JPEG|webp|WEBP)$/ {
                 if (!first) printf ","
                 first = 0
-                printf "\"pv/%s?v=%s\"", name, $2 + 0
+                printf "\"%s\"", $0
             }
-            END { printf "]\n" }'
+            END { printf "]" }')
+        printf '{"kind":"dir","token":"%s","fps":%s,"frames":%s}\n' "$token" "$fps" "$frames"
+        return
+    fi
+
+    case "$src" in
+        *.zip|*.ZIP) ;;
+        *) echo "only directories and bootanimation zips can be previewed" >&2; exit 12 ;;
+    esac
+    unzip -q -o "$src" -d "$out" 2>/dev/null || { echo "cannot unpack the zip" >&2; exit 14; }
+    desc=""
+    for candidate in "$out/desc.txt" "$out/DESC.txt" "$out/Desc.txt"; do
+        if [ -f "$candidate" ]; then desc="$candidate"; break; fi
+    done
+    [ -n "$desc" ] || { echo "the zip has no desc.txt" >&2; exit 15; }
+    fps=$(awk 'NR==1 { print $3; exit }' "$desc" 2>/dev/null)
+    case "$fps" in ''|*[!0-9]*) fps=15 ;; esac
+    printf '{"kind":"zip","token":"%s","fps":%s,"parts":[' "$token" "$fps"
+    first=1
+    awk 'NR > 1 && NF >= 4 { print $1 "|" $2 "|" $3 "|" $4 }' "$desc" \
+        | while IFS='|' read -r type count pause folder; do
+            [ -n "$folder" ] || continue
+            [ -d "$out/$folder" ] || continue
+            files=$(ls "$out/$folder" 2>/dev/null | awk 'BEGIN { printf "["; f = 1 }
+                /\.(png|PNG|jpg|JPG|jpeg|JPEG|webp|WEBP)$/ {
+                    if (!f) printf ","
+                    f = 0
+                    printf "\"%s\"", $0
+                }
+                END { printf "]" }')
+            [ "$files" = "[]" ] && continue
+            case "$count" in ''|*[!0-9]*) count=1 ;; esac
+            case "$pause" in ''|*[!0-9]*) pause=0 ;; esac
+            if [ "$first" = "1" ]; then first=0; else printf ','; fi
+            printf '{"folder":"%s","count":%s,"pause":%s,"files":%s}' \
+                "$folder" "$count" "$pause" "$files"
+        done
+    printf ']}\n'
 }
 
 cmd_frame() {    path=$(resolve_media_file "${1:-}") || { echo "invalid path" >&2; exit 10; }

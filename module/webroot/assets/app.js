@@ -31,6 +31,7 @@
     dirs: [],
     zips: [],
     playlist: [],
+    previewSource: { kind: 'image', index: 0 },
     logPath: '',
     config: {},
     mediaInfo: null,
@@ -51,6 +52,10 @@
     loaded: false,
     loading: false,
     token: 0,
+    sequences: [],
+    plan: [],
+    seq: 0,
+    seqStarted: 0,
     background: 'boot'
   };
 
@@ -267,6 +272,7 @@
     renderControls();
     renderPatch();
     renderPlaylist();
+    renderPreviewSourceHint();
     applyVisibility();
     updateBackgroundColor();
     layoutStage();
@@ -679,8 +685,144 @@
     return document.getElementById('stageFrame');
   }
 
+  function previewSourceKey() {
+    var source = state.previewSource || { kind: 'image' };
+    if (source.kind === 'item') {
+      var item = (state.playlist || [])[source.index];
+      return 'item:' + source.index + ':' + (item ? item.source : '');
+    }
+    if (source.kind === 'all') {
+      return 'all:' + (state.playlist || []).map(function (item) {
+        return item.source;
+      }).join(',');
+    }
+    return 'image:' + cfg('image.dir');
+  }
+
+  function shortSource(source) {
+    return String(source || '').replace(/^media\//, '');
+  }
+
+  function imagePreviewItem() {
+    var dir = cfg('image.dir');
+    return {
+      source: dir,
+      durationMs: 0,
+      label: t('preview.sourceImage', { dir: dir || '—' })
+    };
+  }
+
+  /** The list of animations the preview should show, in order. */
+  function previewItems() {
+    var source = state.previewSource || { kind: 'image' };
+    var playlist = state.playlist || [];
+    if (playlist.length && source.kind === 'all') {
+      return playlist.map(function (item) {
+        return {
+          source: item.source,
+          durationMs: item.duration,
+          label: shortSource(item.source)
+        };
+      });
+    }
+    if (playlist.length && source.kind === 'item') {
+      var item = playlist[source.index];
+      if (item) {
+        return [{
+          source: item.source,
+          durationMs: item.duration,
+          label: shortSource(item.source)
+        }];
+      }
+    }
+    return [imagePreviewItem()];
+  }
+
+  /** Asks the backend to unpack one animation into webroot/pv and returns its frames. */
+  async function loadSequence(item) {
+    var result = await withTimeout(runWebui('preview-frames', [item.source]), 20000);
+    var text = (result.stdout || '').trim();
+    if (!text) {
+      throw new Error(resultText(result) || 'empty output');
+    }
+    var data = JSON.parse(text);
+    var token = String(data.token || Date.now());
+    var frames = [];
+    if (data.kind === 'dir') {
+      (data.frames || []).forEach(function (name) {
+        frames.push({ name: name });
+      });
+      frames.sort(function (a, b) {
+        return naturalCompare(a.name, b.name);
+      });
+    } else {
+      (data.parts || []).forEach(function (part) {
+        var names = (part.files || []).slice().sort(naturalCompare);
+        if (!names.length) {
+          return;
+        }
+        var repeat = part.count > 0 ? part.count : 200;
+        for (var r = 0; r < repeat && frames.length < 4000; r++) {
+          for (var i = 0; i < names.length && frames.length < 4000; i++) {
+            frames.push({ name: part.folder + '/' + names[i] });
+          }
+          if (part.pause > 0) {
+            var hold = Math.min(part.pause * (Number(data.fps) || 15), 600);
+            for (var h = 0; h < hold && frames.length < 4000; h++) {
+              frames.push({ name: part.folder + '/' + names[names.length - 1] });
+            }
+          }
+        }
+      });
+    }
+    if (!frames.length) {
+      throw new Error(t('preview.noFrames'));
+    }
+    frames.forEach(function (frame) {
+      preview.urls[item.source + '/' + frame.name] = 'pv/' + frame.name + '?v=' + token;
+    });
+    return {
+      label: item.label,
+      source: item.source,
+      frames: frames,
+      fps: Number(data.fps) || Number(cfg('image.fps', '15')) || 15,
+      durationMs: item.durationMs || 0
+    };
+  }
+
+  function sequenceCount() {
+    return (preview.plan || []).length;
+  }
+
+  /**
+   * Sequences are unpacked lazily: the backend copies one animation into webroot/pv at a
+   * time, so loading every item up front would delete the frames of the previous item.
+   */
+  async function ensureSequence(index) {
+    var count = sequenceCount();
+    index = ((index % count) + count) % count;
+    if (!preview.sequences[index]) {
+      preview.sequences[index] = await loadSequence(preview.plan[index]);
+    }
+    return preview.sequences[index];
+  }
+
+  async function showSequence(index) {
+    if (!sequenceCount()) {
+      return;
+    }
+    index = ((index % sequenceCount()) + sequenceCount()) % sequenceCount();
+    var sequence = await ensureSequence(index);
+    preview.seq = index;
+    preview.dir = sequence.source;
+    preview.frames = sequence.frames;
+    preview.index = 0;
+    preview.seqStarted = Date.now();
+    await showFrame(0);
+  }
+
   function ensurePreview(force) {
-    var key = cfg('image.dir');
+    var key = previewSourceKey();
     if (!force && preview.loaded && preview.key === key) {
       layoutStage();
       return Promise.resolve();
@@ -689,15 +831,16 @@
   }
 
   async function loadPreview(force) {
-    var dir = cfg('image.dir');
-    var key = dir;
+    var key = previewSourceKey();
     if (!force && preview.loaded && preview.key === key) {
       layoutStage();
       return;
     }
     stopPlayback();
     preview.key = key;
-    preview.dir = dir;
+    preview.sequences = [];
+    preview.seq = 0;
+    preview.dir = '';
     preview.frames = [];
     preview.index = 0;
     preview.frameWidth = 0;
@@ -711,47 +854,26 @@
     stage.classList.remove('has-frame');
     document.getElementById('previewInfo').textContent = t('preview.loading');
 
-    if (!dir) {
+    var items = previewItems();
+    if (!items.length || !items[0].source) {
       preview.loading = false;
-      showPreviewMessage(t('preview.noDir'));
+      showPreviewMessage(t('preview.sourceEmpty'));
       return;
     }
-    var framesError = null;
-    var text = '';
+    preview.plan = items;
+    preview.sequences = [];
+    preview.sequences.length = items.length;
     try {
-      // One command copies the whole sequence into webroot/pv and returns the URLs.
-      var result = await withTimeout(runWebui('preview-frames', [dir]), 15000);
-      text = (result.stdout || '').trim();
-      if (!text) {
-        throw new Error(resultText(result) || 'empty output');
-      }
-      var urls = JSON.parse(text);
-      preview.frames = [];
-      urls.forEach(function (url) {
-        var name = String(url).split('/').pop().split('?')[0];
-        preview.urls[dir + '/' + name] = url;
-        preview.frames.push({ name: name });
-      });
-      // The batch copy returns file system order (qingrui_1, qingrui_10, ...); sort it the
-      // same way the runtime does, otherwise the counter and the picture drift apart.
-      preview.frames.sort(function (a, b) {
-        return naturalCompare(a.name, b.name);
-      });
+      await showSequence(0);
+      preview.loading = false;
     } catch (error) {
-      preview.frames = [];
-      framesError = new Error(
-        (error && error.message ? error.message : String(error))
-        + (text ? ' [' + text.slice(0, 80) + ']' : ''));
-    }
-    preview.loading = false;
-    if (!preview.frames.length) {
-      showPreviewMessage(framesError
-        ? t('preview.frameError', { error: framesError.message })
-        : t('preview.noFrames'));
+      preview.loading = false;
+      showPreviewMessage(t('preview.frameError', {
+        error: error && error.message ? error.message : String(error)
+      }));
       return;
     }
     document.getElementById('stageEmpty').textContent = t('preview.noFrames');
-    await showFrame(0);
   }
 
   function showPreviewMessage(message) {
@@ -783,10 +905,14 @@
       preview.frameHeight = image.naturalHeight || 0;
       stage.classList.add('has-frame');
       layoutStage();
-      document.getElementById('previewInfo').textContent = t('preview.frameInfo', {
-        count: preview.frames.length,
-        index: preview.index + 1
-      });
+      var sequence = preview.sequences[preview.seq];
+      document.getElementById('previewInfo').textContent =
+        (sequence ? t('preview.seqInfo', {
+          label: sequence.label,
+          count: preview.frames.length,
+          fps: sequence.fps
+        }) + ' · ' : '')
+        + t('preview.frameInfo', { count: preview.frames.length, index: preview.index + 1 });
     } catch (error) {
       if (token !== preview.token) {
         return;
@@ -866,22 +992,39 @@
     }
     preview.playing = true;
     document.getElementById('previewPlay').textContent = t('preview.stop');
-    var fps = Math.min(PREVIEW_MAX_FPS, Math.max(1, Number(cfg('image.fps', '15')) || 15));
-    var delay = Math.max(80, Math.round(1000 / fps));
     var step = async function () {
       if (!preview.playing) {
         return;
       }
       var started = Date.now();
-      await showFrame(preview.index + 1);
-      var next = preview.frames[(preview.index + 1) % preview.frames.length];
-      if (next) {
-        preloadFrame(preview.dir + '/' + next.name, next.name).catch(function () {
-          /* prefetch is best effort */
-        });
+      var sequence = preview.sequences[preview.seq];
+      var nextIndex = preview.index + 1;
+      if (nextIndex >= preview.frames.length) {
+        var elapsed = Date.now() - (preview.seqStarted || started);
+        if (sequence && sequence.durationMs > 0 && elapsed < sequence.durationMs) {
+          // The item has a display duration: keep looping it until the time is up.
+          await showFrame(0);
+        } else if (preview.seq + 1 < sequenceCount()) {
+          await showSequence(preview.seq + 1);
+        } else {
+          stopPlayback();
+          await showSequence(0);
+          return;
+        }
+      } else {
+        await showFrame(nextIndex);
       }
       if (!preview.playing) {
         return;
+      }
+      var current = preview.sequences[preview.seq] || { fps: 15 };
+      var fps = Math.min(24, Math.max(1, Number(current.fps) || 15));
+      var delay = Math.max(33, Math.round(1000 / fps));
+      var upcoming = preview.frames[(preview.index + 1) % preview.frames.length];
+      if (upcoming) {
+        preloadFrame(preview.dir + '/' + upcoming.name, upcoming.name).catch(function () {
+          /* prefetch is best effort */
+        });
       }
       preview.timer = setTimeout(step, Math.max(30, delay - (Date.now() - started)));
     };
@@ -1274,6 +1417,7 @@
       if (result.code !== 0 || output.indexOf('ok') !== 0) {
         throw new Error(output || t('content.playlistSaveFailed'));
       }
+      preview.loaded = false;
       if (!options || !options.silent) {
         toast(t('content.playlistSaved'));
       }
@@ -1318,7 +1462,19 @@
     });
   }
 
-  function openPlaylistSourcePicker() {
+  async function openPlaylistSourcePicker() {
+    if (!state.demo) {
+      // The snapshot can be a few seconds old (it is cached); refresh the source list so a
+      // zip that was just uploaded always shows up here.
+      try {
+        var result = await runWebui('sources', []);
+        var data = JSON.parse((result.stdout || '').trim() || '{}');
+        state.zips = data.zips || state.zips || [];
+        state.dirs = data.dirs || state.dirs || [];
+      } catch (ignored) {
+        /* fall back to the snapshot */
+      }
+    }
     showSheet(t('content.playlistSourceTitle'));
     var body = document.getElementById('sheetBody');
     var entries = [];
@@ -1336,7 +1492,7 @@
     if (!entries.length) {
       var empty = document.createElement('div');
       empty.className = 'option';
-      empty.textContent = t('common.empty');
+      empty.textContent = t('content.playlistEmpty');
       body.appendChild(empty);
       return;
     }
@@ -1889,6 +2045,61 @@
     });
   }
 
+  function renderPreviewSourceHint() {
+    var element = document.getElementById('previewSourceHint');
+    if (!element) {
+      return;
+    }
+    var source = state.previewSource || { kind: 'image' };
+    var playlist = state.playlist || [];
+    if (source.kind === 'all') {
+      element.textContent = playlist.length
+        ? t('preview.sourceAll', { count: playlist.length })
+        : t('preview.sourceEmpty');
+      return;
+    }
+    if (source.kind === 'item' && playlist[source.index]) {
+      element.textContent = shortSource(playlist[source.index].source);
+      return;
+    }
+    element.textContent = t('preview.sourceImage', { dir: cfg('image.dir') || '—' });
+  }
+
+  function openPreviewSourcePicker() {
+    showSheet(t('preview.sourceTitle'));
+    var body = document.getElementById('sheetBody');
+    var playlist = state.playlist || [];
+    var current = state.previewSource || { kind: 'image' };
+    var options = [{ kind: 'image', label: t('preview.sourceImage', { dir: cfg('image.dir') || '—' }) }];
+    playlist.forEach(function (item, index) {
+      options.push({ kind: 'item', index: index, label: shortSource(item.source) });
+    });
+    if (playlist.length > 1) {
+      options.push({ kind: 'all', label: t('preview.sourceAll', { count: playlist.length }) });
+    }
+    options.forEach(function (option) {
+      var selected = option.kind === current.kind
+        && (option.kind !== 'item' || option.index === current.index);
+      var button = document.createElement('button');
+      button.className = 'option' + (selected ? ' selected' : '');
+      var label = document.createElement('span');
+      label.textContent = option.label;
+      button.appendChild(label);
+      if (selected) {
+        var mark = document.createElement('small');
+        mark.textContent = '•';
+        button.appendChild(mark);
+      }
+      button.addEventListener('click', function () {
+        closeSheet();
+        state.previewSource = { kind: option.kind, index: option.index || 0 };
+        renderPreviewSourceHint();
+        loadPreview(true);
+      });
+      body.appendChild(button);
+    });
+  }
+
   function bindActions() {
     document.getElementById('previewButton').addEventListener('click', previewOverlay);
     document.getElementById('reloadButton').addEventListener('click', function () {
@@ -1901,6 +2112,7 @@
     bindLogoLongPress();
     document.getElementById('exportLog').addEventListener('click', exportLog);
     document.getElementById('playlistAdd').addEventListener('click', openPlaylistSourcePicker);
+    document.getElementById('previewSourcePick').addEventListener('click', openPreviewSourcePicker);
     document.getElementById('playlistUpload').addEventListener('click', function () {
       document.getElementById('playlistInput').click();
     });

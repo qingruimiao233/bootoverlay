@@ -184,9 +184,6 @@
           <div class="playlist-list" id="playlistList"></div>
           <div class="playlist-empty is-hidden" id="playlistEmpty" data-t="content.playlistEmpty"></div>
           <div class="row">
-            <div class="row-text">
-              <div class="label" data-t="content.playlistAdd"></div>
-            </div>
             <div class="row-action">
               <button id="playlistAdd" class="button" data-t="content.playlistAdd"></button>
               <button id="playlistUpload" class="button secondary" data-t="content.playlistUpload"></button>
@@ -234,6 +231,18 @@
 
     <!-- ============================ 预览 ============================ -->
     <section class="page" data-page="preview">
+      <div class="card">
+        <div class="card-title" data-t="preview.sourceTitle"></div>
+        <div class="row">
+          <div class="row-text">
+            <div class="label" data-t="preview.sourceLabel"></div>
+            <div class="hint" id="previewSourceHint">—</div>
+          </div>
+          <button id="previewSourcePick" class="button secondary" data-t="preview.sourcePick"></button>
+        </div>
+        <div class="card-foot" data-t="preview.sourceHint"></div>
+      </div>
+
       <div class="card">
         <div class="card-title" data-t="preview.title"></div>
         <div class="stage-wrap">

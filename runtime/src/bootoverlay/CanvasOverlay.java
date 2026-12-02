@@ -115,6 +115,11 @@ public final class CanvasOverlay implements Runnable {
         return firstFrameAt;
     }
 
+    /** Average decode time per frame in milliseconds (0 before the first sample). */
+    public long getAverageDecodeMs() {
+        return averageDecodeMs;
+    }
+
 
     @Override
     public void run() {

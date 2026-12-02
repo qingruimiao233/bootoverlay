@@ -15,7 +15,7 @@ import java.io.File;
  */
 public final class Main {
     /** Fallback when module.prop cannot be read; module.prop is the real version. */
-    public static final String VERSION = "1.0.0";
+    public static final String VERSION = "1.1.0";
 
     private static final String DEFAULT_MODULE_DIR = "/data/adb/modules/bootoverlay";
     /** Default log inside the module directory; --log can override it. */
@@ -173,6 +173,13 @@ public final class Main {
             afterBootMode = resolveAfterBootMode();
             afterBootMs = config.getInt("after_boot_ms", 3000, 0, 600000);
             afterBootFrames = config.getInt("after_boot_frames", 60, 0, 100000);
+            if (controller.isPlaylist() && !preview) {
+                // Every playlist item carries its own start/duration, so the global after_boot
+                // timer would cut the list short; keep it as a safety net only.
+                afterBootMode = "finish";
+                afterBootMs = 0;
+                Log.i("main: playlist mode, after_boot timer disabled (the playlist owns timing)");
+            }
             Log.i("main: after_boot=" + afterBootMode + " after_boot_ms=" + afterBootMs
                     + " after_boot_frames=" + afterBootFrames);
             bootanimPatchEnabled = config.getBoolean("bootanim_patch", false);
@@ -353,6 +360,7 @@ public final class Main {
                     bootEndedAt = controller.getFirstFrameAt();
                     framesAtBootEnd = controller.getDrawnFrames();
                     Log.i("preview: first frame shown, after_boot clock starts now");
+                    controller.onBootEnded();
                     scheduleAfterBootStop();
                 }
                 if (!bootEndSeen && isBootAnimationDone()) {
@@ -362,6 +370,7 @@ public final class Main {
                     Log.i("boot: stock animation is gone after " + elapsed
                             + "ms, after_boot=" + afterBootMode
                             + " frames=" + framesAtBootEnd);
+                    controller.onBootEnded();
                     scheduleAfterBootStop();
                 }
                 if (bootEndSeen && shouldStopAfterBoot(System.currentTimeMillis() - bootEndedAt)) {

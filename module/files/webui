@@ -24,6 +24,9 @@
 #    webui log [lines]                 tail of the runtime log
 #    webui patch-status                full patch status (cached for the next load)
 #    webui export-log                  copy the log into <module>/log
+#    webui playlist-get                JSON list of playlist lines
+#    webui playlist-save <base64>      replace config/playlist.conf with the decoded lines
+#    webui sources                     JSON list of dirs and bootanimation zips
 #    webui reboot confirm              reboot the phone
 # =============================================================================
 
@@ -45,6 +48,7 @@ LAST_RUN="$RUN/last-run"
 PATCH_CACHE="$RUN/patch-status.cache"
 PATCH_KEY="$RUN/patch-status.key"
 SNAP="$RUN/json.cache"
+PLAYLIST="$MODDIR/config/playlist.conf"
 
 # ---------------------------------------------------------------- helpers
 
@@ -238,6 +242,13 @@ is_image() {
     return 1
 }
 
+is_zip() {
+    case "$1" in
+        *.zip|*.ZIP) return 0 ;;
+    esac
+    return 1
+}
+
 # Emits a JSON array of frames for one directory: [{"name":..,"size":..},...]
 frames_json() {
     dir=$1
@@ -270,6 +281,29 @@ media_dirs_json() {
         }
         END { printf "]" }'
 }
+# Playlist lines (source|start|delay|duration) as a JSON array of strings.
+playlist_lines_json() {
+    if [ ! -r "$PLAYLIST" ]; then
+        printf '[]'
+        return
+    fi
+    awk '!/^[ \t]*#/ && !/^[ \t]*$/' "$PLAYLIST" 2>/dev/null | json_string_array
+}
+
+# bootanimation.zips below media/ as a JSON array of module relative paths.
+media_zips_json() {
+    stat -c '%n' "$MEDIA"/*.zip "$MEDIA"/*/*.zip 2>/dev/null \
+        | awk -v prefix="$MODDIR/" 'BEGIN { printf "["; first = 1 }
+            {
+                path = $0
+                sub("^" prefix, "", path)
+                if (!first) printf ","
+                first = 0
+                printf "\"%s\"", path
+            }
+            END { printf "]" }'
+}
+
 # The config file is flat key=value; one awk pass avoids ~40 sed forks.
 config_json() {
     awk '
@@ -334,6 +368,8 @@ json_body() {
     printf '"lastRun":%s,' "$(last_run_json)"
     printf '"patch":{"text":%s},' "$(patch_text_json)"
     printf '"dirs":%s,' "$(media_dirs_json)"
+    printf '"zips":%s,' "$(media_zips_json)"
+    printf '"playlist":%s,' "$(playlist_lines_json)"
     printf '"videos":[],'
     printf '"logPath":"%s",' "$LOG"
     printf '"config":%s' "$(config_json)"
@@ -348,6 +384,7 @@ cmd_json() {
     [ "$CONFIG" -nt "$SNAP" ] && stale=1
     [ "$LAST_RUN" -nt "$SNAP" ] && stale=1
     [ "$MEDIA" -nt "$SNAP" ] && stale=1
+    [ "$PLAYLIST" -nt "$SNAP" ] && stale=1
     [ "$PATCH_CACHE" -nt "$SNAP" ] && stale=1
     if [ "$stale" = "0" ]; then
         cat "$SNAP"
@@ -369,7 +406,7 @@ cmd_set() {
     [ -r "$CONFIG" ] || { echo "config not readable" >&2; exit 3; }
 
     case "$key" in
-        enabled|debug|hardware_canvas|image.enabled|image.loop|\
+        enabled|debug|hardware_canvas|image.enabled|image.loop|playlist.enabled|\
         wait_for_bootanim|bootanim_patch|stop_on_boot_complete)
             case "$value" in
                 0|1) ;;
@@ -409,7 +446,7 @@ cmd_set() {
                 *) echo "invalid color: $value" >&2; exit 4 ;;
             esac
             ;;
-        image.dir|bootanim_zip)
+        image.dir|bootanim_zip|playlist.file)
             case "$value" in
                 *[!A-Za-z0-9._/-]*) echo "invalid path: $value" >&2; exit 4 ;;
             esac
@@ -424,6 +461,11 @@ cmd_set() {
     if grep -q "^${escaped}=" "$CONFIG" 2>/dev/null; then
         sed -i "s|^${escaped}=.*|${key}=${value}|" "$CONFIG" || { echo "write failed" >&2; exit 6; }
     else
+        # The file may not end with a newline; without this the new key would be glued to
+        # the last line ("30000playlist.enabled=1") and the parser would reject both.
+        if [ -n "$(tail -c 1 "$CONFIG" 2>/dev/null)" ]; then
+            printf '\n' >> "$CONFIG"
+        fi
         printf '%s=%s\n' "$key" "$value" >> "$CONFIG" || { echo "write failed" >&2; exit 6; }
     fi
     echo "ok"
@@ -530,6 +572,55 @@ cmd_media_delete() {
     echo "ok"
 }
 
+# ---------------------------------------------------------------- playlist
+
+cmd_playlist_get() {
+    printf '{"lines":%s,"file":"%s"}\n' "$(playlist_lines_json)" "$PLAYLIST"
+}
+
+# The payload is the new playlist file content, base64 encoded. It is validated
+# line by line so a broken save cannot leave the runtime with an unreadable list.
+cmd_playlist_save() {
+    encoded=${1:-}
+    [ -n "$encoded" ] || { echo "missing payload" >&2; exit 2; }
+    case "$encoded" in
+        *[!A-Za-z0-9+/=]*) echo "payload is not base64" >&2; exit 3 ;;
+    esac
+    mkdir -p "$RUN" 2>/dev/null
+    printf '%s' "$encoded" | base64 -d > "$RUN/playlist.new" 2>/dev/null \
+        || { rm -f "$RUN/playlist.new"; echo "cannot decode payload" >&2; exit 4; }
+    awk -F'|' '
+        /^[ \t]*#/ { next }
+        /^[ \t]*$/ { next }
+        {
+            if (NF < 4) { bad = 1; next }
+            src = $1; gsub(/^[ \t]+|[ \t]+$/, "", src)
+            start = $2; gsub(/^[ \t]+|[ \t]+$/, "", start)
+            delay = $3; gsub(/^[ \t]+|[ \t]+$/, "", delay)
+            dur = $4; gsub(/^[ \t]+|[ \t]+$/, "", dur)
+            if (src !~ /^(media\/|\/)[A-Za-z0-9._\/-]+$/) { bad = 1; next }
+            if (start != "boot" && start != "after") { bad = 1; next }
+            if (delay !~ /^[0-9]+$/ || dur !~ /^[0-9]+$/) { bad = 1; next }
+            if (delay + 0 > 600000 || dur + 0 > 600000) { bad = 1; next }
+            n++
+            if (n > 50) { bad = 1; next }
+            printf "%s|%s|%d|%d\n", src, start, delay, dur
+        }
+        END { if (bad) exit 9 }' "$RUN/playlist.new" > "$RUN/playlist.filtered" || {
+        rm -f "$RUN/playlist.new" "$RUN/playlist.filtered"
+        echo "invalid playlist line (expected source|boot|after|delay|duration)" >&2
+        exit 5
+    }
+    mv -f "$RUN/playlist.filtered" "$PLAYLIST" 2>/dev/null \
+        || { rm -f "$RUN/playlist.new" "$RUN/playlist.filtered"; echo "cannot write $PLAYLIST" >&2; exit 6; }
+    rm -f "$RUN/playlist.new" "$SNAP"
+    echo "ok"
+}
+
+cmd_sources() {
+    printf '{"dirs":%s,"zips":%s}\n' "$(media_dirs_json)" "$(media_zips_json)"
+}
+
 cmd_upload_begin() {
     target_dir=${1:-}
     if [ "$target_dir" = "." ] || [ "$target_dir" = "media" ] || [ -z "$target_dir" ]; then
@@ -540,7 +631,8 @@ cmd_upload_begin() {
     fi
     name=${2:-}
     valid_name "$name" || { echo "invalid file name" >&2; exit 10; }
-    is_image "$name" || { echo "only png/jpg/webp are accepted" >&2; exit 12; }
+    is_image "$name" || is_zip "$name" \
+        || { echo "only png/jpg/webp/zip are accepted" >&2; exit 12; }
     mkdir -p "$dir" || { echo "cannot create $dir" >&2; exit 15; }
     mkdir -p "$RUN" 2>/dev/null
     printf '%s/%s\n' "$dir" "$name" > "$UPLOAD_TARGET" || exit 15
@@ -699,9 +791,13 @@ case "$action" in
     log) cmd_log "${1:-200}" ;;
     patch-status) cmd_patch_status ;;
     export-log) cmd_export_log ;;
+    playlist-get) cmd_playlist_get ;;
+    playlist-save) cmd_playlist_save "${1:-}" ;;
+    sources) cmd_sources ;;
     reboot) cmd_reboot "${1:-}" ;;
     *)
         echo "usage: webui [json|set|frames|media-info|frame|media-mkdir|media-delete|" \
+                "playlist-get|playlist-save|sources|" \
             "upload-begin|upload-chunk|upload-end|upload-cancel|preview|preview-frame|" \
             "preview-frames|patch|log|patch-status|export-log|reboot]" >&2
         exit 2

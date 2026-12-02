@@ -18,6 +18,8 @@
 - **WebUI**：KernelSU / APatch 里直接打开模块界面，五个页面（状态 / 内容 / 预览 / 时序 / 高级），支持上传图片、画面预览（可拖动调位置）、立即预览、导出日志、浅色/深色/AMOLED 主题
 - **原开机动画补丁（可选）**：长按 WebUI 左上角图标打开，把系统 bootanimation.zip 复制进模块目录并只改写 `desc.txt`，通过模块的覆盖挂载生效，**不修改 `/system`、`/product`**
 - **自动日志清理**：运行日志超过 512 KB 自动轮转为 `.old`；导出的日志只保留最新 10 个
+- **兼容系统开机动画包**：直接播放标准 `bootanimation.zip`（解析 `desc.txt` 的分辨率/帧率/`p`、`c` 分区/重复次数，按 `part0`、`part1`… 顺序播放）
+- **动画播放列表**：多段动画按顺序排好，逐段设置「开机同时 / 开机后等待 N 毫秒」开始、播多久后衔接下一段；WebUI 内容页可直接排序、编辑和上传
 
 ## 环境
 
@@ -44,6 +46,39 @@
 | 时序 | 等待开机动画/超时、`after_boot` 四种模式、继续时长/帧数、停留、最长显示、硬件画布、底色 |
 | 高级 | 模块总开关、详细日志、分辨率、导出日志、属性说明、关于                         |
 
+### 动画播放列表
+
+WebUI「内容」页的**动画播放列表**卡片：
+
+1. 打开「启用播放列表」；
+2. 点「添加动画」选中一段动画（已有的 `media/*.zip` 或图片序列目录），或点「上传动画 zip」；
+3. 列表按从上到下的顺序播放，每行 ↑ / ↓ 调整顺序、✎ 编辑、✕ 删除；
+4. 点 ✎ 可以设置：
+   - **开始时机**：`开机同时`（叠加层一出现就开始）或 `开机后`（原开机动画结束后等待 N 毫秒）；
+   - **显示时长**：`0` = 播完整个动画；大于 0 = 播放这么多毫秒后切到下一项。
+
+列表保存在 `config/playlist.conf`，一行一段：
+
+```
+# 来源|开始方式|等待毫秒|持续毫秒
+media/anim1.zip|boot|0|0
+media/anim2.zip|after|3000|0
+media/sample|after|10000|8000
+```
+
+- 来源可以是 `media/xxx.zip`（bootanimation.zip）或 `media/目录`（PNG 序列）；
+- 播放列表模式下 `after_boot` 定时器自动停用，由列表自己控制时间；
+- 每段动画沿用「图片序列」里的缩放方式、额外缩放、偏移、不透明度和亮度。
+
+### 兼容 bootanimation.zip
+
+把任意标准的 `bootanimation.zip` 放进 `media/`，在播放列表里选中即可，不需要解压：
+
+- `desc.txt` 第一行 `宽 高 帧率` 决定播放速度；
+- 后续每行 `p|c 重复次数 暂停秒数 part目录`；`p 0` 会一直循环，直到被下一段或显示时长截断；
+- 每个 `partN/` 里的图片按文件名自然顺序播放（`2` 在 `10` 前面）；
+- 帧率优先使用 `desc.txt` 里的值；图片序列目录使用「帧率」设置。
+
 ### 配置
 
 所有配置都在 `config/overlay.conf`，改完重启生效。常用项：
@@ -56,6 +91,8 @@
 | `image.fit`                                         | `contain` / `cover` / `stretch` / `original` |
 | `image.scale` / `image.offset_x` / `image.offset_y` | 缩放百分比与像素偏移                                   |
 | `image.alpha` / `image.brightness`                  | 不透明度 0~100、亮度 0~200                          |
+| `playlist.enabled`                                  | 1=按 `config/playlist.conf` 从上到下依次播放           |
+| `playlist.file`                                     | 播放列表文件（默认 `config/playlist.conf`）             |
 | `after_boot`                                        | `stop` / `finish` / `time` / `frames`        |
 | `after_boot_ms` / `after_boot_frames`               | 继续显示时长 / 帧数                                  |
 | `hold_ms` / `max_duration_ms`                       | 收起前停留、最长显示（0 不限）                             |

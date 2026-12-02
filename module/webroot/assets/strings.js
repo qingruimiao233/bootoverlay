@@ -112,6 +112,35 @@ window.BOOTOVERLAY_STRINGS = {
     mediaDeleteConfirmBody: '将删除 {name} 及其中的 {count} 个文件，是否继续？',
     mediaFrames: '{count} 帧',
     mediaNone: '还没有自定义目录',
+    playlistTitle: '动画播放列表',
+    playlistEnable: '启用播放列表',
+    playlistEnableHint: '按下面的顺序从上到下依次播放；缩放/偏移等仍按“图片序列”里的设置',
+    playlistEmpty: '列表为空，点“添加动画”选择一段动画',
+    playlistHint: '支持标准 bootanimation.zip（desc.txt + part 分区）和 PNG 序列目录',
+    playlistAdd: '添加动画',
+    playlistUpload: '上传动画 zip',
+    playlistSourceTitle: '选择动画',
+    playlistSourceZip: '压缩包',
+    playlistSourceDir: '图片序列',
+    playlistItemBoot: '开机同时',
+    playlistItemAfter: '开机后等待 {ms} 毫秒',
+    playlistItemFull: '播完',
+    playlistItemDuration: '播 {ms} 毫秒',
+    playlistMoveUp: '上移',
+    playlistMoveDown: '下移',
+    playlistEdit: '编辑',
+    playlistDelete: '删除',
+    playlistDeleteConfirm: '把这一段动画从播放列表里移除？',
+    playlistEditorTitle: '编辑动画',
+    playlistStart: '开始时机',
+    playlistStartBoot: '开机同时',
+    playlistStartAfter: '开机后',
+    playlistDelay: '等待时长（毫秒）',
+    playlistDuration: '显示时长（毫秒）',
+    playlistDurationHint: '0 表示播完整个动画再切到下一项',
+    playlistSave: '保存',
+    playlistSaved: '播放列表已保存',
+    playlistSaveFailed: '播放列表保存失败',
   },
 
   preview: {
@@ -189,6 +218,10 @@ window.BOOTOVERLAY_STRINGS = {
 
   /* 属性说明：标题 + 正文（支持换行，用 \n） */
   help: {
+    'playlist.enabled': {
+      title: '播放列表（playlist.enabled）',
+      body: '开启后按 config/playlist.conf 从上到下依次播放，每一项可以是标准 bootanimation.zip（desc.txt + part0/part1…）或 PNG 序列目录。\n\n每个项目单独设置：开始时机（开机同时 / 原动画结束后等待 N 毫秒）和显示时长（0 = 播完整个动画）。\n\n播放列表里的动画同样套用“图片序列”页的缩放、偏移、不透明度和亮度设置。'
+    },
     'after_boot': {
       title: '进入系统之后（after_boot）',
       body: '原开机动画结束后叠加层怎么处理：\n\n· stop：立刻收起（旧版行为）\n· finish：播完，直到图片序列播放完毕（建议配合 image.loop=0）\n· time：按时长 after_boot_ms 毫秒后收起\n· frames：按帧数 after_boot_frames 帧后收起\n\n注意：finish 遇到循环播放（loop=1）永远播不完，这时会退化成用 after_boot_ms 当上限。'

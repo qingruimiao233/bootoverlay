@@ -122,6 +122,35 @@
 | `content.mediaDeleteConfirmBody` | 将删除 {name} 及其中的 {count} 个文件，是否继续？ |
 | `content.mediaFrames` | {count} 帧 |
 | `content.mediaNone` | 还没有自定义目录 |
+| `content.playlistTitle` | 动画播放列表 |
+| `content.playlistEnable` | 启用播放列表 |
+| `content.playlistEnableHint` | 按下面的顺序从上到下依次播放；缩放/偏移等仍按“图片序列”里的设置 |
+| `content.playlistEmpty` | 列表为空，点“添加动画”选择一段动画 |
+| `content.playlistHint` | 支持标准 bootanimation.zip（desc.txt + part 分区）和 PNG 序列目录 |
+| `content.playlistAdd` | 添加动画 |
+| `content.playlistUpload` | 上传动画 zip |
+| `content.playlistSourceTitle` | 选择动画 |
+| `content.playlistSourceZip` | 压缩包 |
+| `content.playlistSourceDir` | 图片序列 |
+| `content.playlistItemBoot` | 开机同时 |
+| `content.playlistItemAfter` | 开机后等待 {ms} 毫秒 |
+| `content.playlistItemFull` | 播完 |
+| `content.playlistItemDuration` | 播 {ms} 毫秒 |
+| `content.playlistMoveUp` | 上移 |
+| `content.playlistMoveDown` | 下移 |
+| `content.playlistEdit` | 编辑 |
+| `content.playlistDelete` | 删除 |
+| `content.playlistDeleteConfirm` | 把这一段动画从播放列表里移除？ |
+| `content.playlistEditorTitle` | 编辑动画 |
+| `content.playlistStart` | 开始时机 |
+| `content.playlistStartBoot` | 开机同时 |
+| `content.playlistStartAfter` | 开机后 |
+| `content.playlistDelay` | 等待时长（毫秒） |
+| `content.playlistDuration` | 显示时长（毫秒） |
+| `content.playlistDurationHint` | 0 表示播完整个动画再切到下一项 |
+| `content.playlistSave` | 保存 |
+| `content.playlistSaved` | 播放列表已保存 |
+| `content.playlistSaveFailed` | 播放列表保存失败 |
 
 ## 预览页（preview）
 
@@ -203,6 +232,20 @@
 | `advanced.aboutFoot` | 配置直接写入 config/overlay.conf，修改即时保存（开机时生效）。WebUI 通过模块管理器提供的命令桥读写文件。 |
 
 ## 属性说明（help）
+
+### `help.playlist.enabled`
+
+**标题**：播放列表（playlist.enabled）
+
+**正文**：
+
+```
+开启后按 config/playlist.conf 从上到下依次播放，每一项可以是标准 bootanimation.zip（desc.txt + part0/part1…）或 PNG 序列目录。
+
+每个项目单独设置：开始时机（开机同时 / 原动画结束后等待 N 毫秒）和显示时长（0 = 播完整个动画）。
+
+播放列表里的动画同样套用“图片序列”页的缩放、偏移、不透明度和亮度设置。
+```
 
 ### `help.after_boot`
 

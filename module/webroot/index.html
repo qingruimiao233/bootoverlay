@@ -169,6 +169,35 @@
       </div>
 
       <div class="card">
+        <div class="card-title" data-t="content.playlistTitle"></div>
+        <div class="row">
+          <div class="row-text">
+            <div class="label-line">
+              <div class="label" data-t="content.playlistEnable"></div>
+              <button class="help-button" data-help="playlist.enabled" aria-label="help">i</button>
+            </div>
+            <div class="hint" data-t="content.playlistEnableHint"></div>
+          </div>
+          <label class="switch"><input type="checkbox" data-key="playlist.enabled" /><span></span></label>
+        </div>
+        <div data-show-if="playlist.enabled=1">
+          <div class="playlist-list" id="playlistList"></div>
+          <div class="playlist-empty is-hidden" id="playlistEmpty" data-t="content.playlistEmpty"></div>
+          <div class="row">
+            <div class="row-text">
+              <div class="label" data-t="content.playlistAdd"></div>
+            </div>
+            <div class="row-action">
+              <button id="playlistAdd" class="button" data-t="content.playlistAdd"></button>
+              <button id="playlistUpload" class="button secondary" data-t="content.playlistUpload"></button>
+              <input id="playlistInput" type="file" accept=".zip,application/zip" hidden />
+            </div>
+          </div>
+          <div class="card-foot" data-t="content.playlistHint"></div>
+        </div>
+      </div>
+
+      <div class="card">
         <div class="card-title" data-t="content.mediaTitle"></div>
         <div class="row">
           <div class="row-text">

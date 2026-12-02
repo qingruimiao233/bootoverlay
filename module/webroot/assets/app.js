@@ -29,6 +29,8 @@
     lastRun: null,
     patchText: [],
     dirs: [],
+    zips: [],
+    playlist: [],
     logPath: '',
     config: {},
     mediaInfo: null,
@@ -176,6 +178,8 @@
       state.lastRun = data.lastRun && Object.keys(data.lastRun).length ? data.lastRun : null;
       state.patchText = (data.patch && data.patch.text) || [];
       state.dirs = data.dirs || [];
+      state.zips = data.zips || [];
+      state.playlist = (data.playlist || []).map(parsePlaylistLine).filter(Boolean);
       state.logPath = data.logPath || '';
       state.config = data.config || {};
       state.demo = false;
@@ -214,6 +218,11 @@
       '（演示数据）'
     ];
     state.dirs = ['media/sample', 'media/my_anim'];
+    state.zips = ['media/bootanimation.zip'];
+    state.playlist = [
+      { source: 'media/sample', start: 'boot', delay: 0, duration: 0 },
+      { source: 'media/bootanimation.zip', start: 'after', delay: 3000, duration: 8000 }
+    ];
     state.logPath = state.moduleDir + '/log/bootoverlay.log';
     state.config = {
       enabled: '1', debug: '0', fallback_width: '1220', fallback_height: '2712',
@@ -227,7 +236,8 @@
       after_boot: 'time', after_boot_ms: '10000', after_boot_frames: '60',
       hold_ms: '0', max_duration_ms: '0', background_color: '#FF101418',
       bootanim_patch: '0', bootanim_patch_mode: 'loop', bootanim_repeat: '2',
-      bootanim_zip: '', bootanim_watchdog_ms: '30000'
+      bootanim_zip: '', bootanim_watchdog_ms: '30000',
+      'playlist.enabled': '1'
     };
     state.mediaInfo = [
       { name: 'sample', frames: 60, bytes: 748260 }
@@ -256,6 +266,7 @@
       state.logPath ? t('advanced.exportSource', { path: state.logPath }) : '';
     renderControls();
     renderPatch();
+    renderPlaylist();
     applyVisibility();
     updateBackgroundColor();
     layoutStage();
@@ -1155,6 +1166,340 @@
     setBusy(false);
   }
 
+
+  // ---------------------------------------------------------------- playlist
+
+  function parsePlaylistLine(line) {
+    var parts = String(line).split('|');
+    if (parts.length < 4) {
+      return null;
+    }
+    return {
+      source: parts[0].trim(),
+      start: parts[1].trim() === 'after' ? 'after' : 'boot',
+      delay: Math.max(0, Number(parts[2]) || 0),
+      duration: Math.max(0, Number(parts[3]) || 0)
+    };
+  }
+
+  function playlistLine(item) {
+    return item.source + '|' + (item.start === 'after' ? 'after' : 'boot') + '|'
+      + Math.round(item.delay || 0) + '|' + Math.round(item.duration || 0);
+  }
+
+  function playlistTimingText(item) {
+    var start = item.start === 'after'
+      ? t('content.playlistItemAfter', { ms: item.delay || 0 })
+      : t('content.playlistItemBoot');
+    var duration = item.duration > 0
+      ? t('content.playlistItemDuration', { ms: item.duration })
+      : t('content.playlistItemFull');
+    return start + ' · ' + duration;
+  }
+
+  function playlistButton(text, title, enabled, onClick) {
+    var button = document.createElement('button');
+    button.className = 'button ghost playlist-action';
+    button.textContent = text;
+    button.title = title;
+    button.setAttribute('aria-label', title);
+    button.disabled = !enabled;
+    if (enabled) {
+      button.addEventListener('click', onClick);
+    }
+    return button;
+  }
+
+  function renderPlaylist() {
+    var list = document.getElementById('playlistList');
+    if (!list) {
+      return;
+    }
+    list.innerHTML = '';
+    var empty = document.getElementById('playlistEmpty');
+    if (empty) {
+      empty.classList.toggle('is-hidden', state.playlist.length > 0);
+    }
+    state.playlist.forEach(function (item, index) {
+      var row = document.createElement('div');
+      row.className = 'playlist-item';
+
+      var order = document.createElement('div');
+      order.className = 'playlist-order';
+      order.textContent = String(index + 1);
+
+      var main = document.createElement('div');
+      main.className = 'playlist-main';
+      var name = document.createElement('div');
+      name.className = 'playlist-name';
+      name.textContent = String(item.source).replace(/^media\//, '');
+      var meta = document.createElement('div');
+      meta.className = 'playlist-meta';
+      meta.textContent = playlistTimingText(item);
+      main.appendChild(name);
+      main.appendChild(meta);
+
+      var actions = document.createElement('div');
+      actions.className = 'playlist-actions';
+      actions.appendChild(playlistButton('↑', t('content.playlistMoveUp'), index > 0, function () {
+        movePlaylistItem(index, -1);
+      }));
+      actions.appendChild(playlistButton('↓', t('content.playlistMoveDown'),
+        index < state.playlist.length - 1, function () {
+          movePlaylistItem(index, 1);
+        }));
+      actions.appendChild(playlistButton('✎', t('content.playlistEdit'), true, function () {
+        openPlaylistEditor(index);
+      }));
+      actions.appendChild(playlistButton('✕', t('content.playlistDelete'), true, function () {
+        removePlaylistItem(index);
+      }));
+
+      row.appendChild(order);
+      row.appendChild(main);
+      row.appendChild(actions);
+      list.appendChild(row);
+    });
+  }
+
+  async function savePlaylist(options) {
+    if (state.demo) {
+      return true;
+    }
+    var text = state.playlist.map(playlistLine).join('\n') + '\n';
+    var encoded = btoa(unescape(encodeURIComponent(text)));
+    try {
+      var result = await runWebui('playlist-save', [encoded]);
+      var output = resultText(result);
+      if (result.code !== 0 || output.indexOf('ok') !== 0) {
+        throw new Error(output || t('content.playlistSaveFailed'));
+      }
+      if (!options || !options.silent) {
+        toast(t('content.playlistSaved'));
+      }
+      return true;
+    } catch (error) {
+      toast(t('content.playlistSaveFailed') + '：'
+        + (error && error.message ? error.message : error), true);
+      return false;
+    }
+  }
+
+  function movePlaylistItem(index, delta) {
+    var target = index + delta;
+    if (target < 0 || target >= state.playlist.length) {
+      return;
+    }
+    var moved = state.playlist.splice(index, 1)[0];
+    state.playlist.splice(target, 0, moved);
+    renderPlaylist();
+    savePlaylist({ silent: true });
+  }
+
+  function removePlaylistItem(index) {
+    var item = state.playlist[index];
+    if (!item) {
+      return;
+    }
+    openConfirm(t('content.playlistDelete'), t('content.playlistDeleteConfirm'), function () {
+      state.playlist.splice(index, 1);
+      renderPlaylist();
+      savePlaylist();
+    });
+  }
+
+  function addPlaylistSource(source) {
+    state.playlist.push({ source: source, start: 'boot', delay: 0, duration: 0 });
+    renderPlaylist();
+    savePlaylist({ silent: true }).then(function (ok) {
+      if (ok) {
+        toast(t('content.playlistSaved'));
+      }
+    });
+  }
+
+  function openPlaylistSourcePicker() {
+    showSheet(t('content.playlistSourceTitle'));
+    var body = document.getElementById('sheetBody');
+    var entries = [];
+    (state.zips || []).forEach(function (path) {
+      entries.push({ source: path, label: String(path).replace(/^media\//, ''),
+        kind: t('content.playlistSourceZip') });
+    });
+    (state.dirs || []).forEach(function (path) {
+      if (path === 'media') {
+        return;
+      }
+      entries.push({ source: path, label: String(path).replace(/^media\//, ''),
+        kind: t('content.playlistSourceDir') });
+    });
+    if (!entries.length) {
+      var empty = document.createElement('div');
+      empty.className = 'option';
+      empty.textContent = t('common.empty');
+      body.appendChild(empty);
+      return;
+    }
+    entries.forEach(function (entry) {
+      var item = document.createElement('button');
+      item.className = 'option';
+      var label = document.createElement('span');
+      label.textContent = entry.label;
+      var kind = document.createElement('small');
+      kind.textContent = entry.kind;
+      item.appendChild(label);
+      item.appendChild(kind);
+      item.addEventListener('click', function () {
+        closeSheet();
+        addPlaylistSource(entry.source);
+      });
+      body.appendChild(item);
+    });
+  }
+
+  function playlistSheetRow(labelText, hintText) {
+    var row = document.createElement('div');
+    row.className = 'row';
+    var text = document.createElement('div');
+    text.className = 'row-text';
+    var label = document.createElement('div');
+    label.className = 'label';
+    label.textContent = labelText;
+    text.appendChild(label);
+    if (hintText) {
+      var hint = document.createElement('div');
+      hint.className = 'hint';
+      hint.textContent = hintText;
+      text.appendChild(hint);
+    }
+    row.appendChild(text);
+    return row;
+  }
+
+  function openPlaylistEditor(index) {
+    var item = state.playlist[index];
+    if (!item) {
+      return;
+    }
+    showSheet(t('content.playlistEditorTitle'));
+    var body = document.getElementById('sheetBody');
+
+    var source = document.createElement('div');
+    source.className = 'playlist-source';
+    source.textContent = item.source;
+    body.appendChild(source);
+
+    var startLabel = document.createElement('div');
+    startLabel.className = 'playlist-section-label';
+    startLabel.textContent = t('content.playlistStart');
+    body.appendChild(startLabel);
+
+    var bootButton = document.createElement('button');
+    bootButton.className = 'option';
+    bootButton.textContent = t('content.playlistStartBoot');
+    var afterButton = document.createElement('button');
+    afterButton.className = 'option';
+    afterButton.textContent = t('content.playlistStartAfter');
+    body.appendChild(bootButton);
+    body.appendChild(afterButton);
+
+    var delayRow = playlistSheetRow(t('content.playlistDelay'), null);
+    var delayInput = document.createElement('input');
+    delayInput.className = 'number';
+    delayInput.type = 'number';
+    delayInput.min = '0';
+    delayInput.max = '600000';
+    delayInput.step = '100';
+    delayInput.value = String(item.delay || 0);
+    delayRow.appendChild(delayInput);
+    body.appendChild(delayRow);
+
+    var durationRow = playlistSheetRow(t('content.playlistDuration'),
+      t('content.playlistDurationHint'));
+    var durationInput = document.createElement('input');
+    durationInput.className = 'number';
+    durationInput.type = 'number';
+    durationInput.min = '0';
+    durationInput.max = '600000';
+    durationInput.step = '100';
+    durationInput.value = String(item.duration || 0);
+    durationRow.appendChild(durationInput);
+    body.appendChild(durationRow);
+
+    var mode = item.start === 'after' ? 'after' : 'boot';
+    function paintMode() {
+      bootButton.classList.toggle('selected', mode === 'boot');
+      afterButton.classList.toggle('selected', mode === 'after');
+      delayRow.classList.toggle('is-hidden', mode !== 'after');
+    }
+    bootButton.addEventListener('click', function () {
+      mode = 'boot';
+      paintMode();
+    });
+    afterButton.addEventListener('click', function () {
+      mode = 'after';
+      paintMode();
+    });
+    paintMode();
+
+    var save = document.createElement('button');
+    save.className = 'button';
+    save.textContent = t('content.playlistSave');
+    save.addEventListener('click', function () {
+      item.start = mode;
+      item.delay = Math.max(0, Math.min(600000, Number(delayInput.value) || 0));
+      item.duration = Math.max(0, Math.min(600000, Number(durationInput.value) || 0));
+      closeSheet();
+      renderPlaylist();
+      savePlaylist();
+    });
+    body.appendChild(save);
+  }
+
+  async function uploadPlaylistZip(file) {
+    if (!file) {
+      return;
+    }
+    if (!/\.zip$/i.test(file.name || '')) {
+      toast(t('common.uploadFailed'), true);
+      return;
+    }
+    setBusy(true);
+    try {
+      var dataUrl = await readFileAsDataUrl(file);
+      var comma = dataUrl.indexOf(',');
+      var base64 = comma >= 0 ? dataUrl.slice(comma + 1) : '';
+      await runWebui('upload-begin', ['.', file.name]);
+      for (var offset = 0; offset < base64.length; offset += UPLOAD_CHUNK) {
+        await runWebui('upload-chunk', [base64.slice(offset, offset + UPLOAD_CHUNK)]);
+        setUploadProgress(t('common.uploading') + ' · ' + file.name,
+          Math.min(100, ((offset + UPLOAD_CHUNK) / Math.max(1, base64.length)) * 100));
+      }
+      var endResult = await runWebui('upload-end', []);
+      if (resultText(endResult).indexOf('ok') !== 0) {
+        throw new Error(resultText(endResult) || t('common.uploadFailed'));
+      }
+      setUploadProgress(t('common.uploadDone'), 100);
+      setTimeout(function () {
+        setUploadProgress(null);
+      }, 1400);
+      var source = 'media/' + file.name;
+      if (state.zips.indexOf(source) < 0) {
+        state.zips.push(source);
+      }
+      addPlaylistSource(source);
+    } catch (error) {
+      try {
+        await runWebui('upload-cancel', []);
+      } catch (ignored) {
+        /* best effort */
+      }
+      toast(t('common.uploadFailed') + '：'
+        + (error && error.message ? error.message : error), true);
+    }
+    setBusy(false);
+  }
+
   // ---------------------------------------------------------------- actions
 
   async function refreshPatchDetail() {
@@ -1555,6 +1900,16 @@
     document.getElementById('rebootButton').addEventListener('click', confirmReboot);
     bindLogoLongPress();
     document.getElementById('exportLog').addEventListener('click', exportLog);
+    document.getElementById('playlistAdd').addEventListener('click', openPlaylistSourcePicker);
+    document.getElementById('playlistUpload').addEventListener('click', function () {
+      document.getElementById('playlistInput').click();
+    });
+    document.getElementById('playlistInput').addEventListener('change', function (event) {
+      var file = event.target.files && event.target.files[0];
+      uploadPlaylistZip(file).then(function () {
+        event.target.value = '';
+      });
+    });
     document.getElementById('mediaRefresh').addEventListener('click', function () {
       refreshMedia();
       toast(t('common.refresh'));

@@ -36,6 +36,8 @@ public final class Config {
             "image.offset_y",
             "image.alpha",
             "image.brightness",
+            "playlist.enabled",
+            "playlist.file",
             "preview_ms",
             "after_boot",
             "bootanim_patch",

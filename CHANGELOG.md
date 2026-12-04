@@ -1,5 +1,18 @@
 # 更新日志
 
+## v1.3.1
+
+- **修复 GitHub Actions 的 4 个测试失败**：`tools/tests/launcher-harness.sh` 还在按旧行为断言
+  （启动器会等开机动画、开机完成就不启动）。现在启动器确实是“SurfaceFlinger 一就绪就提前启动，
+  由运行时等开机动画”，测试同步更新：
+  - case 2 改为断言 `starting early` 日志；
+  - case 4 改为“没有开机动画也立即启动、不再等待超时”；
+  - 启动器补上真正的“开机已完成则直接退出”分支（`boot already finished, not starting the overlay`），
+    这样 service.sh 晚启动或手动重启时不会白跑一次。
+- 本地跑了和 CI 相同的两个脚本：`launcher-harness.sh` 31/31、`customize-harness.sh` 12/12 全过。
+
+---
+
 ## v1.3.0
 
 - **模块介绍更新**：管理器里显示的描述改为“overlays custom PNG/WebP frame sequences or a standard

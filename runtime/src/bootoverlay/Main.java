@@ -15,7 +15,7 @@ import java.io.File;
  */
 public final class Main {
     /** Fallback when module.prop cannot be read; module.prop is the real version. */
-    public static final String VERSION = "1.3.0";
+    public static final String VERSION = "1.3.1";
 
     private static final String DEFAULT_MODULE_DIR = "/data/adb/modules/bootoverlay";
     /** Default log inside the module directory; --log can override it. */

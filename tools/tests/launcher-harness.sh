@@ -132,7 +132,7 @@ expect "exports CLASSPATH to the jar" "1" "$(grep -c '^ENV|CLASSPATH|.*overlay.j
 expect "sets NO_ADDR_COMPAT_LAYOUT_FIXUP" "1" "$(grep -c '^ENV|NO_ADDR_COMPAT_LAYOUT_FIXUP|1$' "$WORK/result.txt")"
 expect "exports LD_LIBRARY_PATH" "1" "$(grep -c '^ENV|LD_LIBRARY_PATH|/system/' "$WORK/result.txt")"
 expect "writes the pid file" "present" "$([ -r "$WORK/module/run/overlay.pid" ] && echo present || echo absent)"
-expect_log "logs the boot animation detection" "boot animation is running"
+expect_log "logs the early start" "starting early"
 
 echo "== case 3: boot already completed =="
 reset_state
@@ -142,21 +142,13 @@ expect "exit code" "0" "$LAST_EXIT"
 expect "does not start app_process" "absent" "$([ -f "$WORK/result.txt" ] && echo present || echo absent)"
 expect_log "logs the completion reason" "already finished"
 
-echo "== case 4: no boot animation, timeout then start anyway =="
+echo "== case 4: no boot animation, the launcher starts right away =="
 reset_state
 printf 'init.svc.surfaceflinger=running\n' > "$WORK/props"
-START=$(date +%s%N)
 run_launcher
-END=$(date +%s%N)
 expect "exit code" "0" "$LAST_EXIT"
 expect "still starts app_process" "present" "$([ -f "$WORK/result.txt" ] && echo present || echo absent)"
-expect_log "logs the timeout" "no boot animation after"
-ELAPSED_MS=$(( (END - START) / 1000000 ))
-if [ "$ELAPSED_MS" -ge 400 ]; then
-    ok "waited at least the configured timeout (${ELAPSED_MS}ms)"
-else
-    no "waited at least the configured timeout (${ELAPSED_MS}ms)"
-fi
+expect_no_log "does not wait for the boot animation" "no boot animation after"
 
 echo "== case 5: SurfaceFlinger never starts =="
 reset_state

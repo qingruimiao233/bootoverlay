@@ -108,6 +108,12 @@ while [ "$(prop init.svc.surfaceflinger)" != "running" ]; do
 done
 log "SurfaceFlinger is running (waited ${waited}ms)"
 
+# service.sh (or a manual restart) can start the launcher after boot: nothing to overlay then.
+if boot_finished; then
+    log "boot already finished, not starting the overlay"
+    exit 0
+fi
+
 # Start the runtime as soon as SurfaceFlinger is up. The JVM needs ~1.5 s before it can draw,
 # and Main itself waits for "init.svc.bootanim=running" before touching SurfaceControl, so
 # waiting for the animation here first only delayed the first overlay frame by that JVM start.

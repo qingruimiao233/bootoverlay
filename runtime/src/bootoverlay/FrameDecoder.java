@@ -38,6 +38,9 @@ final class FrameDecoder {
     private final FrameSource source;
     private final int frameCount;
     private final boolean loop;
+    private final int loopStart;
+    private final int loopLength;
+    private final long sequenceLimit;
     private final int threadCount;
     private final Semaphore permits;
     private final ArrayBlockingQueue<Bitmap> free;
@@ -52,9 +55,34 @@ final class FrameDecoder {
     private volatile int failures;
 
     FrameDecoder(FrameSource source, int frameCount, boolean loop, int threads) {
+        this(source, frameCount, loop, threads, 0);
+    }
+
+    /**
+     * @param maxLoops 0 = loop forever; N &gt; 0 = stop after N loops (playlist "loop xN")
+     */
+    FrameDecoder(FrameSource source, int frameCount, boolean loop, int threads, int maxLoops) {
         this.source = source;
         this.frameCount = Math.max(1, frameCount);
+        int sourceLoopStart = source.getLoopStart();
+        int sourceLoopLength = source.getLoopLength();
+        if (sourceLoopStart >= 0 && sourceLoopLength > 0 && sourceLoopStart < this.frameCount) {
+            this.loopStart = sourceLoopStart;
+            this.loopLength = Math.min(sourceLoopLength, this.frameCount - sourceLoopStart);
+        } else {
+            this.loopStart = -1;
+            this.loopLength = 0;
+        }
+        // The caller decides whether to loop (single image mode treats a zip's "p 0" as a
+        // loop, playlist items only when they are marked loop-until-boot).
         this.loop = loop;
+        if (loop && maxLoops > 0) {
+            this.sequenceLimit = loopStart >= 0
+                    ? (long) loopStart + (long) loopLength * maxLoops
+                    : (long) this.frameCount * maxLoops;
+        } else {
+            this.sequenceLimit = Long.MAX_VALUE;
+        }
         this.threadCount = Math.max(1, Math.min(6, threads));
         // One slot per decoder plus the one currently being drawn.
         this.permits = new Semaphore(this.threadCount + 1);
@@ -93,7 +121,10 @@ final class FrameDecoder {
             if (!loop && sequence >= frameCount) {
                 return;
             }
-            int index = (int) (sequence % frameCount);
+            if (sequence >= sequenceLimit) {
+                return;
+            }
+            int index = sourceIndex(sequence);
             try {
                 permits.acquire();
             } catch (InterruptedException e) {
@@ -125,6 +156,32 @@ final class FrameDecoder {
         }
     }
 
+    /** Maps a (possibly unbounded for looping sources) sequence number to a source index. */
+    private int sourceIndex(long sequence) {
+        if (loopStart < 0) {
+            return (int) (sequence % frameCount);
+        }
+        if (sequence < loopStart) {
+            return (int) sequence;
+        }
+        return loopStart + (int) ((sequence - loopStart) % loopLength);
+    }
+
+    /**
+     * True when the frame with this sequence starts a new loop. Used to stop at the loop end
+     * after the system came up (the intro plays once, the "p 0" part repeats).
+     */
+    boolean isLoopBoundary(long sequence) {
+        if (!loop) {
+            return false;
+        }
+        if (loopStart < 0) {
+            return sequence > 0 && sequence % frameCount == 0;
+        }
+        return sequence >= (long) loopStart + loopLength
+                && (sequence - loopStart) % loopLength == 0;
+    }
+
     /**
      * Waits for the next frame in order.
      *
@@ -147,6 +204,9 @@ final class FrameDecoder {
             if (!loop && expectedSequence.get() >= frameCount) {
                 return null;
             }
+            if (expectedSequence.get() >= sequenceLimit) {
+                return null;
+            }
             if (System.nanoTime() >= deadline) {
                 return null;
             }
@@ -155,9 +215,15 @@ final class FrameDecoder {
         return null;
     }
 
+    /** True when the decoder keeps looping (whole timeline or the "p 0" segment). */
+    boolean isLooping() {
+        return loop;
+    }
+
     /** True when every frame was handed out (non looping sources only). */
     boolean isExhausted() {
-        return !loop && expectedSequence.get() >= frameCount;
+        return (!loop && expectedSequence.get() >= frameCount)
+                || expectedSequence.get() >= sequenceLimit;
     }
 
     int getFailures() {

@@ -26,6 +26,8 @@ import java.util.List;
  *       that many milliseconds</li>
  *   <li>{@code loop_until_boot} (optional, 5th field): 1 = loop this item until the phone reaches
  *       the system, finish the loop that is playing, then continue with the next item</li>
+ *   <li>{@code loop_count} (optional, 6th field): 0 = default (play once), N &gt;= 2 = play the
+ *       item N times, then continue. Ignored when loop_until_boot is 1.</li>
  * </ul>
  */
 final class PlaylistPlan {
@@ -43,13 +45,17 @@ final class PlaylistPlan {
         final int durationMs;
         /** Loop until the phone reaches the system, then hand over at the next loop boundary. */
         final boolean loopUntilBoot;
+        /** 0 = play once; N &gt;= 2 = repeat the item N times. Ignored when loopUntilBoot. */
+        final int loopCount;
 
-        Item(String source, int startMode, int delayMs, int durationMs, boolean loopUntilBoot) {
+        Item(String source, int startMode, int delayMs, int durationMs, boolean loopUntilBoot,
+             int loopCount) {
             this.source = source;
             this.startMode = startMode;
             this.delayMs = delayMs;
             this.durationMs = durationMs;
             this.loopUntilBoot = loopUntilBoot;
+            this.loopCount = loopCount;
         }
 
         @Override
@@ -64,7 +70,8 @@ final class PlaylistPlan {
             }
             return source + " (" + mode + ", "
                     + (loopUntilBoot ? "loop-until-boot"
-                            : (durationMs > 0 ? durationMs + "ms" : "full")) + ")";
+                            : (durationMs > 0 ? durationMs + "ms" : "full"))
+                    + (loopCount > 1 ? ", loop x" + loopCount : "") + ")";
         }
     }
 
@@ -96,6 +103,13 @@ final class PlaylistPlan {
                 int delay = parseInt(fields[2], 0);
                 int duration = parseInt(fields[3], 0);
                 boolean loopUntilBoot = fields.length >= 5 && "1".equals(fields[4].trim());
+                int loopCount = fields.length >= 6 ? parseInt(fields[5], 0) : 0;
+                if (loopCount < 0) {
+                    loopCount = 0;
+                }
+                if (loopCount > 1000) {
+                    loopCount = 1000;
+                }
                 if (source.length() == 0 || source.indexOf("..") >= 0) {
                     Log.w("playlist: ignoring unsafe source: " + source);
                     continue;
@@ -117,7 +131,7 @@ final class PlaylistPlan {
                 if (duration < 0) {
                     duration = 0;
                 }
-                items.add(new Item(source, startMode, delay, duration, loopUntilBoot));
+                items.add(new Item(source, startMode, delay, duration, loopUntilBoot, loopCount));
             }
         } catch (Throwable t) {
             Log.e("playlist: cannot read " + file.getPath(), t);
@@ -137,7 +151,7 @@ final class PlaylistPlan {
             if (item.startMode != START_AFTER_PREVIOUS) {
                 Log.w("playlist: item " + (i + 1) + " may not start at boot, using 'prev'");
                 items.set(i, new Item(item.source, START_AFTER_PREVIOUS, item.delayMs,
-                        item.durationMs, item.loopUntilBoot));
+                        item.durationMs, item.loopUntilBoot, item.loopCount));
             }
         }
         Log.i("playlist: " + items.size() + " item(s) from " + file.getPath());

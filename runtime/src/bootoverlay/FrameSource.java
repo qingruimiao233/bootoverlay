@@ -17,6 +17,20 @@ public interface FrameSource {
     int getFps();
 
     /**
+     * First frame of the segment that repeats, or -1 when the whole timeline repeats.
+     * bootanimation.zip uses this for its last "p 0" part: the intro plays once, then the
+     * loop part repeats until the system is up.
+     */
+    default int getLoopStart() {
+        return -1;
+    }
+
+    /** Length of the repeating segment in frames; 0 when the whole timeline repeats. */
+    default int getLoopLength() {
+        return 0;
+    }
+
+    /**
      * Decodes one frame into {@code reuse} when possible.
      *
      * @param index zero based frame index inside one loop

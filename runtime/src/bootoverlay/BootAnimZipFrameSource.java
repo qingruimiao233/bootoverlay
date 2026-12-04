@@ -35,7 +35,6 @@ import java.util.zip.ZipFile;
 public final class BootAnimZipFrameSource implements FrameSource {
     private static final String[] EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"};
     private static final int MAX_FRAMES = 20000;
-    private static final int INFINITE_REPEAT = 200;
 
     private final ZipFile zip;
     private final String[] entries;
@@ -43,16 +42,21 @@ public final class BootAnimZipFrameSource implements FrameSource {
     private final int declaredWidth;
     private final int declaredHeight;
     private final Bitmap.Config config;
+    private final int loopStart;
+    private final int loopLength;
     private volatile boolean reportedDecodeFailure;
 
     private BootAnimZipFrameSource(ZipFile zip, String[] entries, int fps,
-                                   int declaredWidth, int declaredHeight, Bitmap.Config config) {
+                                   int declaredWidth, int declaredHeight, Bitmap.Config config,
+                                   int loopStart, int loopLength) {
         this.zip = zip;
         this.entries = entries;
         this.fps = fps;
         this.declaredWidth = declaredWidth;
         this.declaredHeight = declaredHeight;
         this.config = config;
+        this.loopStart = loopStart;
+        this.loopLength = loopLength;
     }
 
     public static BootAnimZipFrameSource open(File file, int fpsFallback) {
@@ -76,7 +80,11 @@ public final class BootAnimZipFrameSource implements FrameSource {
             }
             List<String> frames = new ArrayList<String>();
             int[] header = new int[]{0, 0, 0};
-            parseDesc(zip, desc, header, frames);
+            int[] loopInfo = new int[]{-1, 0};
+            parseDesc(zip, desc, header, frames, loopInfo);
+            if (loopInfo[0] >= 0) {
+                loopInfo[1] = frames.size() - loopInfo[0];
+            }
             if (frames.isEmpty()) {
                 Log.e("zip: " + file.getName() + " has no usable part frames");
                 zip.close();
@@ -85,10 +93,11 @@ public final class BootAnimZipFrameSource implements FrameSource {
             int fps = header[2] > 0 ? header[2] : fpsFallback;
             Log.i("zip: " + file.getName() + " " + header[0] + "x" + header[1] + " fps=" + fps
                     + " frames=" + frames.size() + " (desc.txt + " + countParts(frames)
-                    + " part(s))");
+                    + " part(s), loopStart=" + loopInfo[0] + " loopLength=" + loopInfo[1] + ")");
             return new BootAnimZipFrameSource(zip, frames.toArray(new String[0]), fps,
                     header[0], header[1],
-                    rgb565 ? Bitmap.Config.RGB_565 : Bitmap.Config.ARGB_8888);
+                    rgb565 ? Bitmap.Config.RGB_565 : Bitmap.Config.ARGB_8888,
+                    loopInfo[0], loopInfo[1]);
         } catch (Throwable t) {
             Log.e("zip: cannot open " + file.getPath(), t);
             if (zip != null) {
@@ -143,7 +152,8 @@ public final class BootAnimZipFrameSource implements FrameSource {
         return null;
     }
 
-    private static void parseDesc(ZipFile zip, String desc, int[] header, List<String> frames) {
+    private static void parseDesc(ZipFile zip, String desc, int[] header, List<String> frames,
+                                  int[] loopInfo) {
         String[] lines = desc.split("\n");
         boolean headerSeen = false;
         for (String raw : lines) {
@@ -176,7 +186,12 @@ public final class BootAnimZipFrameSource implements FrameSource {
                 Log.w("zip: part '" + folder + "' is missing or has no images");
                 continue;
             }
-            int repeat = count <= 0 ? INFINITE_REPEAT : count;
+            // "p 0" means "repeat forever": the part is played once inside the timeline and
+            // everything from its first frame on repeats until the overlay is stopped.
+            if (count <= 0 && loopInfo[0] < 0) {
+                loopInfo[0] = frames.size();
+            }
+            int repeat = count <= 0 ? 1 : count;
             for (int r = 0; r < repeat && frames.size() < MAX_FRAMES; r++) {
                 for (int i = 0; i < part.size() && frames.size() < MAX_FRAMES; i++) {
                     frames.add(part.get(i));
@@ -248,6 +263,16 @@ public final class BootAnimZipFrameSource implements FrameSource {
     @Override
     public int getFrameCount() {
         return entries.length;
+    }
+
+    @Override
+    public int getLoopStart() {
+        return loopStart;
+    }
+
+    @Override
+    public int getLoopLength() {
+        return loopLength;
     }
 
     @Override

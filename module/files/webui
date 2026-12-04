@@ -629,17 +629,22 @@ cmd_playlist_save() {
                 loop = $5; gsub(/^[ \t]+|[ \t]+$/, "", loop)
                 if (loop != "0" && loop != "1") { bad = 1; next }
             }
+            count = "0"
+            if (NF >= 6) {
+                count = $6; gsub(/^[ \t]+|[ \t]+$/, "", count)
+                if (count !~ /^[0-9]+$/ || count + 0 > 1000) { bad = 1; next }
+            }
             if (src !~ /^(media\/|\/)[A-Za-z0-9._\/-]+$/) { bad = 1; next }
             if (start != "boot" && start != "after" && start != "prev") { bad = 1; next }
             if (delay !~ /^[0-9]+$/ || dur !~ /^[0-9]+$/) { bad = 1; next }
             if (delay + 0 > 600000 || dur + 0 > 600000) { bad = 1; next }
             n++
             if (n > 50) { bad = 1; next }
-            printf "%s|%s|%d|%d|%d\n", src, start, delay, dur, loop + 0
+            printf "%s|%s|%d|%d|%d|%d\n", src, start, delay, dur, loop + 0, count + 0
         }
         END { if (bad) exit 9 }' "$RUN/playlist.new" > "$RUN/playlist.filtered" || {
         rm -f "$RUN/playlist.new" "$RUN/playlist.filtered"
-        echo "invalid playlist line (expected source|start|delay|duration[|loop])" >&2
+        echo "invalid playlist line (expected source|start|delay|duration[|loop[|loop_count]])" >&2
         exit 5
     }
     mv -f "$RUN/playlist.filtered" "$PLAYLIST" 2>/dev/null \
@@ -728,9 +733,9 @@ cmd_convert_status() {
         "$s_state" "$s_pid" "$s_done" "$s_total" "$s_target" "$s_error"
 }
 
-# Rejects bootanimation.zips whose desc.txt asks for an infinite loop ("p 0"): the module
-# needs the animation to reach its end, otherwise the overlay can never finish on its own.
-# Prints the reason on failure and returns 1.
+# Sanity check for an uploaded bootanimation.zip: the module needs a desc.txt with at least
+# one playback line. A part count of 0 ("p 0") is the standard "loop until the system is up"
+# marker and is perfectly fine.
 check_bootanim_zip() {
     archive=${1:-}
     [ -f "$archive" ] || { echo "zip not found" >&2; return 1; }
@@ -753,18 +758,35 @@ check_bootanim_zip() {
     [ -n "$desc" ] || { echo "压缩包里没有 desc.txt，不是标准的 bootanimation.zip" >&2; return 1; }
     lines=$(unzip -p "$archive" "$desc" 2>/dev/null | tr -d '\r')
     [ -n "$lines" ] || { echo "desc.txt 是空的" >&2; return 1; }
-    # First line: width height fps, every following "p" line: p <count> <pause> <folder>
-    bad=$(printf '%s\n' "$lines" | awk '
-        NR == 1 { next }
-        $1 == "p" || $1 == "P" {
-            if ($2 !~ /^[0-9]+$/ || $2 + 0 == 0) { print NR ": " $0 }
-        }')
-    if [ -n "$bad" ]; then
-        echo "bootanimation.zip 使用了无限循环（desc.txt 里 p 0）：模块需要动画能自然播放结束，已拒绝导入。" >&2
-        echo "请把 desc.txt 中对应的 p 0 改成有限次数（例如 p 1 0 part0）后重新上传。" >&2
-        return 1
-    fi
+    parts=$(printf '%s\n' "$lines" | grep -cE '^[[:space:]]*[pPcC][[:space:]]+[0-9]+')
+    [ "$parts" -gt 0 ] || { echo "desc.txt 里没有可播放的 part 行（p/c）" >&2; return 1; }
     return 0
+}
+
+# Imports a bootanimation.zip that is already on the device (e.g. copied to /sdcard/Download
+# with a file manager). Root can read /sdcard, so this "uploads" a 200 MB package instantly
+# instead of pushing it through thousands of bridge calls.
+cmd_import_zip() {
+    src=${1:-}
+    [ -n "$src" ] || { echo "missing file path" >&2; exit 10; }
+    case "$src" in
+        /*) ;;
+        *) src="/$src" ;;
+    esac
+    [ -f "$src" ] || { echo "找不到文件：$src" >&2; exit 11; }
+    name=${src##*/}
+    valid_name "$name" || { echo "文件名不合法" >&2; exit 12; }
+    is_zip "$name" || { echo "只支持 .zip 文件" >&2; exit 13; }
+    mkdir -p "$MEDIA" 2>/dev/null
+    target="$MEDIA/$name"
+    cp -f "$src" "$target" 2>/dev/null || { echo "复制失败（检查路径和权限）：$src" >&2; exit 14; }
+    chmod 0644 "$target" 2>/dev/null
+    if ! check_bootanim_zip "$target"; then
+        rm -f "$target"
+        exit 23
+    fi
+    size=$(wc -c < "$target" 2>/dev/null | tr -d ' ')
+    echo "ok $size ${target#$MEDIA/}"
 }
 
 cmd_upload_begin() {
@@ -919,6 +941,7 @@ case "$action" in
     upload-begin) cmd_upload_begin "${1:-}" "${2:-}" ;;
     upload-chunk) cmd_upload_chunk "${1:-}" ;;
     upload-end) cmd_upload_end ;;
+    import-zip) cmd_import_zip "${1:-}" ;;
     upload-cancel) cmd_upload_cancel ;;
     preview) cmd_preview "${1:-8000}" ;;
     patch)

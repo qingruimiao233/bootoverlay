@@ -34,6 +34,7 @@ public final class CanvasOverlay implements Runnable {
     private final int offsetY;
     private final int alpha;
     private final boolean loop;
+    private final int maxLoops;
     private final boolean hardwareCanvas;
     /** 0..200 percent; 100 keeps the source colours. */
     private final int brightness;
@@ -58,6 +59,17 @@ public final class CanvasOverlay implements Runnable {
                          String fit, int scalePercent, int offsetX, int offsetY, int alpha,
                          boolean loop, boolean hardwareCanvas, int brightness,
                          int decodeThreads) {
+        this(layer, source, screenWidth, screenHeight, fit, scalePercent, offsetX, offsetY, alpha,
+                loop, 0, hardwareCanvas, brightness, decodeThreads);
+    }
+
+    /**
+     * @param maxLoops 0 = loop forever; N &gt; 0 = stop after N loops (playlist "loop xN")
+     */
+    public CanvasOverlay(SurfaceLayer layer, FrameSource source, int screenWidth, int screenHeight,
+                         String fit, int scalePercent, int offsetX, int offsetY, int alpha,
+                         boolean loop, int maxLoops, boolean hardwareCanvas, int brightness,
+                         int decodeThreads) {
         this.layer = layer;
         this.source = source;
         this.screenWidth = Math.max(1, screenWidth);
@@ -68,6 +80,7 @@ public final class CanvasOverlay implements Runnable {
         this.offsetY = offsetY;
         this.alpha = Math.max(0, Math.min(255, alpha));
         this.loop = loop;
+        this.maxLoops = Math.max(0, maxLoops);
         this.hardwareCanvas = hardwareCanvas;
         this.brightness = brightness;
         this.decodeThreads = decodeThreads <= 0 ? defaultDecodeThreads() : decodeThreads;
@@ -160,9 +173,10 @@ public final class CanvasOverlay implements Runnable {
         status = STATUS_RUNNING;
         long startedAt = System.nanoTime();
         long deadline = startedAt;
-        FrameDecoder decoder = new FrameDecoder(source, frameCount, loop, decodeThreads);
+        FrameDecoder decoder = new FrameDecoder(source, frameCount, loop, decodeThreads, maxLoops);
         decoder.start();
         Log.i("canvas: start fps=" + fps + " frames=" + frameCount + " loop=" + loop
+                + " decoderLoop=" + decoder.isLooping()
                 + " hardware=" + hardwareCanvas + " decodeThreads=" + decoder.getThreadCount());
 
         // Frames are decoded ahead by FrameDecoder and drawn here strictly in order. When the
@@ -192,8 +206,8 @@ public final class CanvasOverlay implements Runnable {
             // A loop boundary is a frame whose sequence is a multiple of frameCount. When the
             // playlist asked to hand over at the end of the current loop, stop before drawing
             // the first frame of the next loop.
-            if (loop && stopAtLoopEnd && frame.sequence > 0
-                    && frame.sequence % frameCount == 0) {
+            if (decoder.isLooping() && stopAtLoopEnd
+                    && decoder.isLoopBoundary(frame.sequence)) {
                 decoder.release(frame.bitmap);
                 finished = true;
                 status = STATUS_FINISHED;
@@ -234,6 +248,9 @@ public final class CanvasOverlay implements Runnable {
         if (STATUS_RUNNING.equals(status)) {
             status = STATUS_STOPPED;
         }
+        // The render loop is done for good (finished, stopped or failed): after_boot=finish must
+        // not keep waiting for content that will never be drawn again.
+        finished = true;
         long elapsedMs = Math.max(1L, (System.nanoTime() - startedAt) / 1_000_000L);
         Log.i("canvas: stopped status=" + status + " frames=" + drawnFrames
                 + " avgDecode=" + averageDecodeMs + "ms elapsed=" + elapsedMs

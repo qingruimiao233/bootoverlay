@@ -1347,7 +1347,7 @@
   }
 
   /** 36 KiB is a multiple of 3, so every chunk decodes on its own (no '=' in the middle). */
-  var UPLOAD_SLICE = 36 * 1024;
+  var UPLOAD_SLICE = 88 * 1024;
 
   /**
    * Streams one file through the command bridge in small slices. The old code built the whole
@@ -1397,6 +1397,34 @@
     bar.classList.remove('is-hidden');
     bar.querySelector('.bar').style.width = Math.max(0, Math.min(100, percent)) + '%';
     bar.querySelector('span').textContent = text;
+  }
+
+  async function importZipFromPath() {
+    var input = document.getElementById('importPath');
+    if (!input) {
+      return;
+    }
+    var path = (input.value || '').trim();
+    if (!path) {
+      toast(t('content.mediaImportEmpty'), true);
+      return;
+    }
+    setBusy(true);
+    try {
+      var result = await runWebui('import-zip', [path]);
+      var output = resultText(result);
+      if (result.code !== 0 || output.indexOf('ok') !== 0) {
+        throw new Error(output || 'import failed');
+      }
+      var name = output.replace(/^ok\s+[0-9]+\s*/, '').trim();
+      toast(t('content.mediaImportOk', { name: name }));
+      input.value = '';
+      await refreshMedia();
+    } catch (error) {
+      toast(t('content.mediaImportFail') + '：'
+        + (error && error.message ? error.message : error), true);
+    }
+    setBusy(false);
   }
 
   async function uploadFiles(files) {
@@ -1459,14 +1487,18 @@
         : (parts[1].trim() === 'prev' ? 'prev' : 'boot'),
       delay: Math.max(0, Number(parts[2]) || 0),
       duration: Math.max(0, Number(parts[3]) || 0),
-      loopUntilBoot: parts.length >= 5 && parts[4].trim() === '1'
+      loopUntilBoot: parts.length >= 5 && parts[4].trim() === '1',
+      loopCount: parts.length >= 6
+        ? Math.max(1, Math.min(1000, Number(parts[5]) || 1)) : 1
     };
   }
 
   function playlistLine(item) {
+    var loopCount = Math.max(1, Math.min(1000, Math.round(item.loopCount || 1)));
     return item.source + '|' + (item.start === 'after' ? 'after' : 'boot') + '|'
       + Math.round(item.delay || 0) + '|' + Math.round(item.duration || 0)
-      + '|' + (item.loopUntilBoot ? '1' : '0');
+      + '|' + (item.loopUntilBoot ? '1' : '0')
+      + '|' + (item.loopUntilBoot ? 0 : loopCount);
   }
 
   function playlistTimingText(item) {
@@ -1485,6 +1517,9 @@
       : (item.duration > 0
         ? t('content.playlistItemDuration', { ms: item.duration })
         : t('content.playlistItemFull'));
+    if (!item.loopUntilBoot && (item.loopCount || 1) > 1) {
+      duration += ' · ' + t('content.playlistLoopCountSummary', { count: item.loopCount });
+    }
     return start + ' · ' + duration;
   }
 
@@ -1765,6 +1800,7 @@
         delayRow.classList.remove('is-hidden');
       }
       durationRow.classList.toggle('is-hidden', loopInput.checked);
+      loopCountRow.classList.toggle('is-hidden', loopInput.checked);
     }
     bootButton.addEventListener('click', function () {
       mode = 'boot';
@@ -1778,6 +1814,18 @@
       mode = 'prev';
       paintMode();
     });
+
+    var loopCountRow = playlistSheetRow(t('content.playlistLoopCount'),
+      t('content.playlistLoopCountHint'));
+    var loopCountInput = document.createElement('input');
+    loopCountInput.className = 'number';
+    loopCountInput.type = 'number';
+    loopCountInput.min = '1';
+    loopCountInput.max = '1000';
+    loopCountInput.step = '1';
+    loopCountInput.value = String(item.loopCount || 1);
+    loopCountRow.appendChild(loopCountInput);
+    body.appendChild(loopCountRow);
 
     var loopRow = playlistSheetRow(t('content.playlistLoopLabel'),
       t('content.playlistLoopHint'));
@@ -1800,6 +1848,8 @@
       item.duration = loopInput.checked ? 0
         : Math.max(0, Math.min(600000, Number(durationInput.value) || 0));
       item.loopUntilBoot = loopInput.checked;
+      item.loopCount = loopInput.checked ? 1
+        : Math.max(1, Math.min(1000, Number(loopCountInput.value) || 1));
       renderPlaylist();
       savePlaylist();
     });
@@ -2447,6 +2497,7 @@
       toast(t('common.refresh'));
     });
     document.getElementById('createDir').addEventListener('click', createDir);
+    document.getElementById('importZip').addEventListener('click', importZipFromPath);
     document.getElementById('uploadButton').addEventListener('click', function () {
       document.getElementById('uploadInput').click();
     });

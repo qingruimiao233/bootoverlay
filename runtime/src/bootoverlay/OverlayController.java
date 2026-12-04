@@ -98,8 +98,12 @@ public final class OverlayController {
 
     /** True when the single animation source loops, so it can never finish by itself. */
     public boolean isLooping() {
-        return !playlistMode && image != null && image.overlay != null
-                && config.getBoolean("image.loop", true);
+        if (playlistMode || image == null || image.overlay == null) {
+            return false;
+        }
+        // A zip with a "p 0" part loops that part even when image.loop is off.
+        return config.getBoolean("image.loop", true)
+                || (image.source != null && image.source.getLoopStart() >= 0);
     }
 
     /** Asks the single animation renderer to stop at the end of the loop that is playing. */
@@ -131,13 +135,15 @@ public final class OverlayController {
         try {
             SurfaceLayer layer = factory.createLayer("BootOverlayImage", screenWidth, screenHeight);
             layer.setZ(SurfaceControlFactory.Z_TOP);
+            // A zip with a "p 0" part declares that it loops: honour it even when image.loop=0.
+            boolean loop = config.getBoolean("image.loop", true) || frames.getLoopStart() >= 0;
             CanvasOverlay overlay = new CanvasOverlay(layer, frames, screenWidth, screenHeight,
                     config.getFit("image.fit", Geometry.FIT_CONTAIN),
                     config.getInt("image.scale", 100, 1, 2000),
                     config.getInt("image.offset_x", 0, -8192, 8192),
                     config.getInt("image.offset_y", 0, -8192, 8192),
                     config.getInt("image.alpha", 100, 0, 100) * 255 / 100,
-                    config.getBoolean("image.loop", true),
+                    loop,
                     hardwareCanvas,
                     config.getInt("image.brightness", 100, 0, 200),
                     decodeThreads);
@@ -264,6 +270,9 @@ public final class OverlayController {
             return null;
         }
         try {
+            // loopUntilBoot wins over loop_count: it repeats until the system is up.
+            boolean loop = item.loopUntilBoot || item.loopCount >= 2;
+            int maxLoops = item.loopUntilBoot ? 0 : item.loopCount;
             CanvasOverlay overlay = new CanvasOverlay(playlistLayer.layer, frames,
                     screenWidth, screenHeight,
                     config.getFit("image.fit", Geometry.FIT_CONTAIN),
@@ -271,7 +280,8 @@ public final class OverlayController {
                     config.getInt("image.offset_x", 0, -8192, 8192),
                     config.getInt("image.offset_y", 0, -8192, 8192),
                     config.getInt("image.alpha", 100, 0, 100) * 255 / 100,
-                    item.loopUntilBoot,
+                    loop,
+                    maxLoops,
                     hardwareCanvas,
                     config.getInt("image.brightness", 100, 0, 200),
                     decodeThreads);

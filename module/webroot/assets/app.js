@@ -33,6 +33,7 @@
     convertDir: '',
     convertTarget: '',
     convertState: 'idle',
+    convertStartedHere: false,
     playlist: [],
     previewSource: { kind: 'image', index: 0 },
     logPath: '',
@@ -1995,8 +1996,7 @@
 
   function renderConvertStatus(fields) {
     var element = document.getElementById('convertStatus');
-    var use = document.getElementById('convertUse');
-    if (!element || !use) {
+    if (!element) {
       return;
     }
     var stateName = fields.state || 'idle';
@@ -2031,7 +2031,20 @@
         total: total,
         target: target.replace(state.moduleDir + '/', '')
       });
-      use.classList.remove('is-hidden');
+      // Switch the animation source to the converted directory automatically: converting and
+      // then having to pick the new folder by hand confused everybody.
+      var relative = target.indexOf(state.moduleDir + '/') === 0
+        ? target.slice(state.moduleDir.length + 1) : target;
+      if (relative && state.convertStartedHere && cfg('image.dir') !== relative) {
+        state.convertStartedHere = false;
+        saveKey('image.dir', relative).then(function (ok) {
+          if (ok) {
+            toast(t('advanced.convertSwitched', { dir: relative }));
+            renderAll();
+            loadPreview(true);
+          }
+        });
+      }
     } else if (stateName === 'failed') {
       renderConvertProgress(false, 0, '');
       element.textContent = t('advanced.convertFailed', {
@@ -2085,6 +2098,7 @@
       Number(document.getElementById('convertQuality').value) || 80));
     // Render the bar and start polling *before* the bridge call: the card used to show
     // "还没有转换任务" until the command returned, which made the click look dead.
+    state.convertStartedHere = true;
     renderConvertStatus({ state: 'starting', done: 0, total: 0, target: '' });
     setBusy(true);
     try {
@@ -2104,21 +2118,6 @@
     }
     setBusy(false);
     startConvertPolling();
-  }
-
-  async function useConvertedDir() {
-    var target = state.convertTarget;
-    if (!target) {
-      return;
-    }
-    var relative = target.indexOf(state.moduleDir + '/') === 0
-      ? target.slice(state.moduleDir.length + 1) : target;
-    var ok = await saveKey('image.dir', relative);
-    if (ok) {
-      toast(t('common.saveOk'));
-      renderAll();
-      loadPreview(true);
-    }
   }
 
   // ------------------------------------------------------------------- init
@@ -2434,7 +2433,6 @@
       });
     });
     document.getElementById('convertStart').addEventListener('click', startConvert);
-    document.getElementById('convertUse').addEventListener('click', useConvertedDir);
     document.getElementById('playlistUpload').addEventListener('click', function () {
       document.getElementById('playlistInput').click();
     });

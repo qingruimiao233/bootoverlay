@@ -1,5 +1,16 @@
 # 更新日志
 
+## v1.3.0
+
+- **模块介绍更新**：管理器里显示的描述改为“overlays custom PNG/WebP frame sequences or a standard
+  bootanimation.zip”（去掉已不存在的 MP4 说法）；WebUI 首页副标题同步。
+- **格式转换不再需要手动切换**：转换完成后自动把「动画来源」切到生成的新目录
+  （`xxx_webp`），并提示“动画来源已切换到 …”；删除了让人困惑的「切换到这个目录」按钮。
+- 权限核对：模块内脚本/二进制 0755、配置与 webroot 0644、media 目录 0755/文件 0644，
+  zip 安装脚本补齐了所有可执行位，没有发现异常权限。
+
+---
+
 ## v1.2.13
 
 - `convert-status` 改为输出**单行** `state=…|pid=…|done=…|total=…|target=…|error=…`：

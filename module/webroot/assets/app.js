@@ -1954,6 +1954,19 @@
     return fields;
   }
 
+  function renderConvertProgress(visible, percent, text) {
+    var bar = document.getElementById('convertProgress');
+    if (!bar) {
+      return;
+    }
+    bar.classList.toggle('is-hidden', !visible);
+    if (!visible) {
+      return;
+    }
+    bar.querySelector('.bar').style.width = Math.max(0, Math.min(100, percent)) + '%';
+    bar.querySelector('span').textContent = text || '';
+  }
+
   function renderConvertStatus(fields) {
     var element = document.getElementById('convertStatus');
     var use = document.getElementById('convertUse');
@@ -1965,10 +1978,21 @@
     var total = Number(fields.total) || 0;
     state.convertTarget = '';
     if (stateName === 'running' || stateName === 'starting') {
-      element.textContent = t('advanced.convertRunning', { done: done, total: total });
+      var percent = total > 0 ? (done / total) * 100 : 0;
+      renderConvertProgress(true, percent, t('advanced.convertRunning', {
+        done: done,
+        total: total
+      }) + ' · ' + Math.round(percent) + '%');
+      element.textContent = t('advanced.convertRunning', { done: done, total: total })
+        + (fields.target ? ' → ' + String(fields.target).replace(state.moduleDir + '/', '') : '');
     } else if (stateName === 'done') {
       var target = fields.target || '';
       state.convertTarget = target;
+      renderConvertProgress(true, 100, t('advanced.convertDone', {
+        done: done,
+        total: total,
+        target: ''
+      }));
       element.textContent = t('advanced.convertDone', {
         done: done,
         total: total,
@@ -1976,10 +2000,12 @@
       });
       use.classList.remove('is-hidden');
     } else if (stateName === 'failed') {
+      renderConvertProgress(false, 0, '');
       element.textContent = t('advanced.convertFailed', {
         error: fields.error || 'unknown error'
       });
     } else {
+      renderConvertProgress(false, 0, '');
       element.textContent = t('advanced.convertIdle');
     }
   }
@@ -2007,7 +2033,7 @@
     }
     var tick = async function () {
       var more = await pollConvertStatus();
-      convertTimer = more ? setTimeout(tick, 1200) : null;
+      convertTimer = more ? setTimeout(tick, 800) : null;
     };
     tick();
   }
@@ -2067,7 +2093,7 @@
       ensureMedia();
     }
     if (name === 'advanced') {
-      pollConvertStatus();
+      startConvertPolling();
     }
     window.scrollTo({ top: 0, behavior: 'auto' });
   }

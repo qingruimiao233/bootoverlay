@@ -204,11 +204,6 @@ window.BOOTOVERLAY_STRINGS = {
     layerTitle: '图层',
     hardwareCanvas: '硬件加速画布',
     hardwareCanvasHint: '个别机型开机早期 GPU 未就绪，请自行测试',
-    background: '底色',
-    backgroundHint: '整屏不透明可以盖住桌面过渡',
-    backgroundTransparent: '透明',
-    backgroundAlpha: '底色不透明度',
-    backgroundAlphaHint: '0 全透明，255 不透明'
   },
 
   advanced: {
@@ -297,10 +292,7 @@ window.BOOTOVERLAY_STRINGS = {
       title: '硬件加速画布（hardware_canvas）',
       body: '用 GPU（lockHardwareCanvas）代替 CPU 画布绘制图片序列。\n\n速度快、省电，但个别机型在开机早期 GPU 驱动还没就绪时会绘制失败，表现为画面不出现。关掉就用纯 CPU 绘制。'
     },
-    'background_color': {
-      title: '底色（background_color）',
-      body: '叠加层的底色，格式 #AARRGGBB 或 #RRGGBB。\n\n· #00000000 完全透明（只显示图片本身）\n· #FF000000 不透明黑，可以整屏盖住桌面过渡\n\n配合 after_boot 可以把"进入系统"的过程藏起来。'
-    },
+
     'image.alpha': {
       title: '不透明度（image.alpha）',
       body: '0～100。图片序列是逐像素透明度（PNG 自带的 alpha）再乘以这个整体值。'

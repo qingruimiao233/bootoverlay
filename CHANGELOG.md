@@ -1,5 +1,15 @@
 # 更新日志
 
+## v1.3.2
+
+- **修复 zip 开机动画进入系统后不退出**：`bootanimation.zip` 里 `p 0`（无限循环）会被展开成
+  200 次重复（日志里 `frames=20000`），“播完这一圈再交班”等于要等几分钟，只能落到 5 分钟兜底。
+  现在交班最多等 3 秒：3 秒内遇到循环边界就按边界停，遇不到就直接停。
+- 播放列表里“循环到系统启动”的 zip 项同样受这个 3 秒上限约束。
+- 日志：`canvas: stopped` 会出现 `loopDeadline` 语义的停止（此前是 `hard lifetime reached`）。
+
+---
+
 ## v1.3.1
 
 - **修复 GitHub Actions 的 4 个测试失败**：`tools/tests/launcher-harness.sh` 还在按旧行为断言

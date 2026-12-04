@@ -102,10 +102,16 @@ public final class OverlayController {
                 && config.getBoolean("image.loop", true);
     }
 
+    /**
+     * How long a loop-end handover may wait for the boundary. A zip animation with "p 0" has a
+     * huge expanded loop, so without this the overlay could sit on the screen for minutes.
+     */
+    private static final long LOOP_STOP_GRACE_MS = 3000;
+
     /** Asks the single animation renderer to stop at the end of the loop that is playing. */
     public void requestStopAtLoopEnd() {
         if (!playlistMode && image != null && image.overlay != null) {
-            image.overlay.requestStopAtLoopEnd();
+            image.overlay.requestStopAtLoopEnd(LOOP_STOP_GRACE_MS);
         }
     }
 
@@ -230,7 +236,7 @@ public final class OverlayController {
                         // Ask the renderer to stop at the end of the loop that is playing now,
                         // so the next item starts on a loop boundary (stock boot animation
                         // behaves the same way for "p 0" parts).
-                        pipeline.overlay.requestStopAtLoopEnd();
+                        pipeline.overlay.requestStopAtLoopEnd(LOOP_STOP_GRACE_MS);
                         stopRequested = true;
                         Log.i("playlist: item " + (index + 1) + " will hand over at the loop end"
                                 + " (system booted)");

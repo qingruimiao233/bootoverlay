@@ -42,20 +42,29 @@ public final class BootAnimZipFrameSource implements FrameSource {
     private final int fps;
     private final int declaredWidth;
     private final int declaredHeight;
-    private Bitmap reusable;
-    private boolean reportedDecodeFailure;
+    private final Bitmap.Config config;
+    private volatile boolean reportedDecodeFailure;
 
     private BootAnimZipFrameSource(ZipFile zip, String[] entries, int fps,
-                                   int declaredWidth, int declaredHeight) {
+                                   int declaredWidth, int declaredHeight, Bitmap.Config config) {
         this.zip = zip;
         this.entries = entries;
         this.fps = fps;
         this.declaredWidth = declaredWidth;
         this.declaredHeight = declaredHeight;
+        this.config = config;
     }
 
-    /** Opens a bootanimation.zip; returns null and logs when it cannot be used. */
     public static BootAnimZipFrameSource open(File file, int fpsFallback) {
+        return open(file, fpsFallback, false);
+    }
+
+    /**
+     * Opens a bootanimation.zip; returns null and logs when it cannot be used.
+     *
+     * @param rgb565 decode without alpha (faster, half the memory); only for opaque animations
+     */
+    public static BootAnimZipFrameSource open(File file, int fpsFallback, boolean rgb565) {
         ZipFile zip = null;
         try {
             zip = new ZipFile(file);
@@ -78,7 +87,8 @@ public final class BootAnimZipFrameSource implements FrameSource {
                     + " frames=" + frames.size() + " (desc.txt + " + countParts(frames)
                     + " part(s))");
             return new BootAnimZipFrameSource(zip, frames.toArray(new String[0]), fps,
-                    header[0], header[1]);
+                    header[0], header[1],
+                    rgb565 ? Bitmap.Config.RGB_565 : Bitmap.Config.ARGB_8888);
         } catch (Throwable t) {
             Log.e("zip: cannot open " + file.getPath(), t);
             if (zip != null) {
@@ -246,7 +256,7 @@ public final class BootAnimZipFrameSource implements FrameSource {
     }
 
     @Override
-    public Bitmap frameAt(int index) {
+    public Bitmap frameAt(int index, Bitmap reuse) {
         if (entries.length == 0) {
             return null;
         }
@@ -259,11 +269,10 @@ public final class BootAnimZipFrameSource implements FrameSource {
             return null;
         }
         BitmapFactory.Options options = new BitmapFactory.Options();
-        options.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        options.inPreferredConfig = config;
         options.inScaled = false;
         options.inDither = false;
         options.inMutable = true;
-        Bitmap reuse = reusable;
         if (reuse != null && !reuse.isRecycled() && reuse.isMutable()) {
             options.inBitmap = reuse;
         }
@@ -272,14 +281,10 @@ public final class BootAnimZipFrameSource implements FrameSource {
             options.inBitmap = null;
             decoded = decode(entry, options);
         }
-        if (decoded == null) {
-            if (!reportedDecodeFailure) {
-                reportedDecodeFailure = true;
-                Log.e("zip: cannot decode " + entries[safeIndex]);
-            }
-            return null;
+        if (decoded == null && !reportedDecodeFailure) {
+            reportedDecodeFailure = true;
+            Log.e("zip: cannot decode " + entries[safeIndex]);
         }
-        reusable = decoded;
         return decoded;
     }
 
@@ -304,10 +309,6 @@ public final class BootAnimZipFrameSource implements FrameSource {
 
     @Override
     public void close() {
-        if (reusable != null && !reusable.isRecycled()) {
-            reusable.recycle();
-        }
-        reusable = null;
         try {
             zip.close();
         } catch (Throwable ignored) {

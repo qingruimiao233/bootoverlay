@@ -108,32 +108,11 @@ while [ "$(prop init.svc.surfaceflinger)" != "running" ]; do
 done
 log "SurfaceFlinger is running (waited ${waited}ms)"
 
-# Creating a SurfaceControl before the boot animation owns a surface can race
-# SurfaceFlinger service registration, so by default the overlay waits for the
-# animation itself. That also makes the overlay show up at the right moment.
+# Start the runtime as soon as SurfaceFlinger is up. The JVM needs ~1.5 s before it can draw,
+# and Main itself waits for "init.svc.bootanim=running" before touching SurfaceControl, so
+# waiting for the animation here first only delayed the first overlay frame by that JVM start.
 if [ "$WAIT_BOOTANIM" = "1" ]; then
-    bootanim_seen=0
-    waited=0
-    while [ "$bootanim_seen" = "0" ]; do
-        if [ "$(prop init.svc.bootanim)" = "running" ]; then
-            bootanim_seen=1
-            break
-        fi
-        if boot_finished; then
-            log "boot animation already finished before the overlay started"
-            exit 0
-        fi
-        if [ "$waited" -ge "$BOOTANIM_TIMEOUT_MS" ]; then
-            log "no boot animation after ${BOOTANIM_TIMEOUT_MS}ms, starting anyway"
-            sleep 1
-            break
-        fi
-        sleep 0.1
-        waited=$((waited + 100))
-    done
-    if [ "$bootanim_seen" = "1" ]; then
-        log "boot animation is running (waited ${waited}ms)"
-    fi
+    log "starting early; the runtime waits for the boot animation before creating the layer"
 fi
 
 # ---------------------------------------------------------------- pick app_process
@@ -219,11 +198,20 @@ fi
 [ "$FB_HEIGHT" -ge 240 ] || FB_HEIGHT=2400
 
 # Physical display id, needed by SurfaceControl.getDynamicDisplayInfo(long) on API 34+.
-DISPLAY_ID=$(/system/bin/dumpsys SurfaceFlinger --display-id 2>/dev/null \
-    | head -n 1 | cut -d' ' -f2)
-case "$DISPLAY_ID" in
-    ''|*[!0-9]*) DISPLAY_ID=0 ;;
-esac
+# Started before the boot animation, SurfaceFlinger may not have published the physical
+# display id yet; retry briefly (the runtime falls back to the launcher size if it stays 0).
+DISPLAY_ID=0
+display_tries=0
+while [ "$display_tries" -lt 20 ]; do
+    DISPLAY_ID=$(/system/bin/dumpsys SurfaceFlinger --display-id 2>/dev/null \
+        | head -n 1 | cut -d' ' -f2)
+    case "$DISPLAY_ID" in
+        ''|*[!0-9]*) DISPLAY_ID=0 ;;
+    esac
+    [ "$DISPLAY_ID" != "0" ] && break
+    sleep 0.1
+    display_tries=$((display_tries + 1))
+done
 
 # ---------------------------------------------------------------- start the runtime
 log "starting runtime: app=$APP abi=$abi screen=${FB_WIDTH}x${FB_HEIGHT} displayId=$DISPLAY_ID"

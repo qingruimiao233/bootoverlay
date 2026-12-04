@@ -406,14 +406,14 @@ cmd_set() {
     [ -r "$CONFIG" ] || { echo "config not readable" >&2; exit 3; }
 
     case "$key" in
-        enabled|debug|hardware_canvas|image.enabled|image.loop|playlist.enabled|\
+        enabled|debug|hardware_canvas|image.enabled|image.loop|image.rgb565|playlist.enabled|\
         wait_for_bootanim|bootanim_patch|stop_on_boot_complete)
             case "$value" in
                 0|1) ;;
                 *) echo "invalid boolean for $key: $value" >&2; exit 4 ;;
             esac
             ;;
-        image.fps|image.alpha|image.brightness|image.scale|\
+        image.fps|image.alpha|image.brightness|image.scale|image.decode_threads|\
         image.offset_x|image.offset_y|\
         after_boot_ms|after_boot_frames|hold_ms|max_duration_ms|\
         bootanim_wait_timeout_ms|surfaceflinger_timeout_ms|bootanim_repeat|\

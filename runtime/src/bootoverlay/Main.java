@@ -15,7 +15,7 @@ import java.io.File;
  */
 public final class Main {
     /** Fallback when module.prop cannot be read; module.prop is the real version. */
-    public static final String VERSION = "1.1.1";
+    public static final String VERSION = "1.2.0";
 
     private static final String DEFAULT_MODULE_DIR = "/data/adb/modules/bootoverlay";
     /** Default log inside the module directory; --log can override it. */
@@ -152,14 +152,17 @@ public final class Main {
                 return 0;
             }
 
-            int[] size = resolveDisplaySize();
-            int screenWidth = size[0];
-            int screenHeight = size[1];
-
             if (!waitForBootAnimation()) {
                 writeStatus("skipped", "boot animation already finished", 0);
                 return 0;
             }
+
+            // Asked only now: the runtime starts before the boot animation (to overlap the JVM
+            // startup), and SurfaceFlinger does not always report the physical display id that
+            // early, which used to fall back to the launcher size.
+            int[] size = resolveDisplaySize();
+            int screenWidth = size[0];
+            int screenHeight = size[1];
 
             controller = new OverlayController(factory, config, moduleDir, screenWidth, screenHeight);
             controller.start();

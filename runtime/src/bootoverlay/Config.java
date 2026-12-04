@@ -36,6 +36,8 @@ public final class Config {
             "image.offset_y",
             "image.alpha",
             "image.brightness",
+            "image.decode_threads",
+            "image.rgb565",
             "playlist.enabled",
             "playlist.file",
             "preview_ms",

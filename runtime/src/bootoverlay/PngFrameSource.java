@@ -7,34 +7,41 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Plays a directory of images as an animated sequence.
  *
- * <p>Frames are decoded on demand and the decoder output buffer is reused whenever the next file
- * has the same dimensions. Allocating a fresh 1080p bitmap 15 times per second during boot causes
- * avoidable GC pauses, so reuse matters here.</p>
+ * <p>Frames are decoded on demand; the decoder can be called from several threads at once because
+ * the bitmap to reuse is passed in by the caller instead of being kept in a field.</p>
  */
 public final class PngFrameSource implements FrameSource {
     private static final String[] EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"};
 
     private final File[] frames;
     private final int fps;
-    private Bitmap reusable;
-    private boolean reportedReuseFallback;
-    private boolean reportedDecodeFailure;
+    private final Bitmap.Config config;
+    private volatile boolean reportedReuseFallback;
+    private volatile boolean reportedDecodeFailure;
 
-    private PngFrameSource(File[] frames, int fps) {
+    private PngFrameSource(File[] frames, int fps, Bitmap.Config config) {
         this.frames = frames;
         this.fps = fps;
+        this.config = config;
+    }
+
+    public static PngFrameSource scan(File directory, int fps) {
+        return scan(directory, fps, false);
     }
 
     /**
      * Scans a directory for frames.
      *
+     * @param rgb565 decode without an alpha channel: faster and half the memory, but transparent
+     *               pixels become opaque (only for animations that are fully opaque)
      * @return the source, or null when the directory is missing or contains no supported files
      */
-    public static PngFrameSource scan(File directory, int fps) {
+    public static PngFrameSource scan(File directory, int fps, boolean rgb565) {
         if (directory == null || !directory.isDirectory()) {
             Log.e("image: not a directory: " + directory);
             return null;
@@ -50,7 +57,7 @@ public final class PngFrameSource implements FrameSource {
             if (entry == null || !entry.isFile() || entry.getName().startsWith(".")) {
                 continue;
             }
-            String lower = entry.getName().toLowerCase(java.util.Locale.US);
+            String lower = entry.getName().toLowerCase(Locale.US);
             for (int e = 0; e < EXTENSIONS.length; e++) {
                 if (lower.endsWith(EXTENSIONS[e])) {
                     matched.add(entry);
@@ -73,8 +80,8 @@ public final class PngFrameSource implements FrameSource {
         }
         Log.i("image: " + ordered.length + " frames from " + directory.getPath()
                 + " (" + names[0] + " ... " + names[names.length - 1] + ")"
-                + " fps=" + fps);
-        return new PngFrameSource(ordered, fps);
+                + " fps=" + fps + " config=" + (rgb565 ? "RGB_565" : "ARGB_8888"));
+        return new PngFrameSource(ordered, fps, rgb565 ? Bitmap.Config.RGB_565 : Bitmap.Config.ARGB_8888);
     }
 
     @Override
@@ -87,9 +94,8 @@ public final class PngFrameSource implements FrameSource {
         return fps;
     }
 
-
     @Override
-    public Bitmap frameAt(int index) {
+    public Bitmap frameAt(int index, Bitmap reuse) {
         if (frames.length == 0) {
             return null;
         }
@@ -100,51 +106,39 @@ public final class PngFrameSource implements FrameSource {
         File file = frames[safeIndex];
 
         BitmapFactory.Options options = new BitmapFactory.Options();
-        options.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        options.inPreferredConfig = config;
         options.inScaled = false;
         options.inDither = false;
         // Decoded bitmaps are immutable by default, and inBitmap can only reuse a mutable one.
         // Keeping every decoded frame mutable is what makes the reuse below effective.
         options.inMutable = true;
-        Bitmap reuse = reusable;
         if (reuse != null && !reuse.isRecycled() && reuse.isMutable()) {
             options.inBitmap = reuse;
         }
 
-        Bitmap decoded = null;
-        try {
-            decoded = BitmapFactory.decodeFile(file.getAbsolutePath(), options);
-        } catch (Throwable t) {
-            // inBitmap is only a hint; an incompatible size throws on some releases
-            if (!reportedReuseFallback) {
-                reportedReuseFallback = true;
-                Log.d("image: bitmap reuse rejected (" + t + "), decoding without it");
-            }
-        }
+        Bitmap decoded = decode(file, options);
         if (decoded == null && options.inBitmap != null) {
             options.inBitmap = null;
-            try {
-                decoded = BitmapFactory.decodeFile(file.getAbsolutePath(), options);
-            } catch (Throwable t) {
-                Log.w("image: decode failed for " + file.getName() + ": " + t);
-            }
+            decoded = decode(file, options);
         }
-        if (decoded == null) {
-            if (!reportedDecodeFailure) {
-                reportedDecodeFailure = true;
-                Log.e("image: could not decode " + file.getAbsolutePath());
-            }
+        if (decoded == null && !reportedDecodeFailure) {
+            reportedDecodeFailure = true;
+            Log.e("image: could not decode " + file.getAbsolutePath());
+        }
+        return decoded;
+    }
+
+    private static Bitmap decode(File file, BitmapFactory.Options options) {
+        try {
+            return BitmapFactory.decodeFile(file.getAbsolutePath(), options);
+        } catch (Throwable t) {
+            // inBitmap is only a hint; an incompatible size throws on some releases
             return null;
         }
-        reusable = decoded;
-        return decoded;
     }
 
     @Override
     public void close() {
-        if (reusable != null && !reusable.isRecycled()) {
-            reusable.recycle();
-        }
-        reusable = null;
+        // nothing to release: the caller owns the decoded bitmaps
     }
 }

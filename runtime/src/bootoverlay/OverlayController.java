@@ -52,6 +52,8 @@ public final class OverlayController {
     private final int screenWidth;
     private final int screenHeight;
     private final boolean hardwareCanvas;
+    private final boolean rgb565;
+    private final int decodeThreads;
 
     private CanvasPipeline image;
     private CanvasPipeline playlistLayer;
@@ -75,6 +77,8 @@ public final class OverlayController {
         this.screenWidth = screenWidth;
         this.screenHeight = screenHeight;
         this.hardwareCanvas = config.getBoolean("hardware_canvas", false);
+        this.rgb565 = config.getBoolean("image.rgb565", false);
+        this.decodeThreads = config.getInt("image.decode_threads", 0, 0, 6);
         this.backgroundColor = parseColor(config.getText("background_color", "#00000000"));
     }
 
@@ -123,7 +127,7 @@ public final class OverlayController {
         int fps = config.getInt("image.fps", 15, 1, 240);
         Log.i("image: loading sequence from " + directory.getPath());
 
-        PngFrameSource source = PngFrameSource.scan(directory, fps);
+        PngFrameSource source = PngFrameSource.scan(directory, fps, rgb565);
         if (source == null) {
             return;
         }
@@ -139,7 +143,8 @@ public final class OverlayController {
                     config.getBoolean("image.loop", true),
                     hardwareCanvas,
                     backgroundColor,
-                    config.getInt("image.brightness", 100, 0, 200));
+                    config.getInt("image.brightness", 100, 0, 200),
+                    decodeThreads);
             image = new CanvasPipeline();
             image.layer = layer;
             image.overlay = overlay;
@@ -254,7 +259,8 @@ public final class OverlayController {
                     false,
                     hardwareCanvas,
                     backgroundColor,
-                    config.getInt("image.brightness", 100, 0, 200));
+                    config.getInt("image.brightness", 100, 0, 200),
+                    decodeThreads);
             playlistLayer.overlay = overlay;
             playlistLayer.source = frames;
             overlay.start();
@@ -271,11 +277,11 @@ public final class OverlayController {
     private FrameSource openSource(File file) {
         int fps = config.getInt("image.fps", 15, 1, 240);
         if (file.isDirectory()) {
-            return PngFrameSource.scan(file, fps);
+            return PngFrameSource.scan(file, fps, rgb565);
         }
         String lower = file.getName().toLowerCase(Locale.US);
         if (lower.endsWith(".zip")) {
-            return BootAnimZipFrameSource.open(file, fps);
+            return BootAnimZipFrameSource.open(file, fps, rgb565);
         }
         Log.e("playlist: unsupported source " + file.getPath());
         return null;

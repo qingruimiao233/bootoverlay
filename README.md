@@ -100,6 +100,8 @@ media/sample|after|10000|8000
 | `image.fit`                                         | `contain` / `cover` / `stretch` / `original` |
 | `image.scale` / `image.offset_x` / `image.offset_y` | 缩放百分比与像素偏移                                   |
 | `image.alpha` / `image.brightness`                  | 不透明度 0~100、亮度 0~200                          |
+| `image.decode_threads`                              | 解码线程数，0=自动（8 核 4 个，4~7 核 2 个）            |
+| `image.rgb565`                                      | 1=用 RGB_565 解码（更快更省内存，但会丢透明通道）           |
 | `playlist.enabled`                                  | 1=按 `config/playlist.conf` 从上到下依次播放           |
 | `playlist.file`                                     | 播放列表文件（默认 `config/playlist.conf`）             |
 | `after_boot`                                        | `stop` / `finish` / `time` / `frames`        |

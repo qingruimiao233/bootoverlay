@@ -39,6 +39,8 @@ public final class CanvasOverlay implements Runnable {
     private final int background;
     /** 0..200 percent; 100 keeps the source colours. */
     private final int brightness;
+    /** Worker threads used to decode frames ahead of the render loop. */
+    private final int decodeThreads;
 
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
     private final int[] fitRect = new int[4];
@@ -54,7 +56,8 @@ public final class CanvasOverlay implements Runnable {
 
     public CanvasOverlay(SurfaceLayer layer, FrameSource source, int screenWidth, int screenHeight,
                          String fit, int scalePercent, int offsetX, int offsetY, int alpha,
-                         boolean loop, boolean hardwareCanvas, int background, int brightness) {
+                         boolean loop, boolean hardwareCanvas, int background, int brightness,
+                         int decodeThreads) {
         this.layer = layer;
         this.source = source;
         this.screenWidth = Math.max(1, screenWidth);
@@ -68,6 +71,7 @@ public final class CanvasOverlay implements Runnable {
         this.hardwareCanvas = hardwareCanvas;
         this.background = background;
         this.brightness = brightness;
+        this.decodeThreads = decodeThreads <= 0 ? defaultDecodeThreads() : decodeThreads;
         this.paint.setAlpha(this.alpha);
         if (brightness != 100) {
             float factor = Math.max(0, Math.min(200, brightness)) / 100f;
@@ -78,6 +82,18 @@ public final class CanvasOverlay implements Runnable {
         }
         this.thread = new Thread(this, "BootOverlayCanvas");
         this.thread.setDaemon(true);
+    }
+
+    /**
+     * Four decoders are needed to keep a 1220x2712 60 fps sequence going: one big PNG frame takes
+     * ~30 ms to decode, and the phone still has boot work on the little cores.
+     */
+    static int defaultDecodeThreads() {
+        int cores = Runtime.getRuntime().availableProcessors();
+        if (cores >= 8) {
+            return 4;
+        }
+        return cores >= 4 ? 2 : 1;
     }
 
     public void start() {
@@ -123,83 +139,80 @@ public final class CanvasOverlay implements Runnable {
 
     @Override
     public void run() {
+        try {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
+        } catch (Throwable ignored) {
+            // not fatal
+        }
         int fps = Math.max(1, source.getFps());
         int frameCount = Math.max(1, source.getFrameCount());
         long frameNanos = 1_000_000_000L / fps;
-        int nextIndex = 0;
         int consecutiveFailures = 0;
-        long decodeTotalNanos = 0;
-        int decodeSamples = 0;
 
         status = STATUS_RUNNING;
         long startedAt = System.nanoTime();
         long deadline = startedAt;
+        FrameDecoder decoder = new FrameDecoder(source, frameCount, loop, decodeThreads);
+        decoder.start();
         Log.i("canvas: start fps=" + fps + " frames=" + frameCount + " loop=" + loop
-                + " hardware=" + hardwareCanvas);
+                + " hardware=" + hardwareCanvas + " decodeThreads=" + decoder.getThreadCount());
 
-        // Frames advance strictly one by one. The earlier version derived the frame index
-        // from the wall clock, so a draw that was a little late silently skipped frames and
-        // the picture looked like it was jumping. Playback now runs as fast as this device
-        // can draw (never faster than `fps`), and every frame is shown in order.
+        // Frames are decoded ahead by FrameDecoder and drawn here strictly in order. When the
+        // decoders keep up the loop is paced by fps; when they cannot, it plays a little slower
+        // instead of skipping frames.
         while (running) {
             long now = System.nanoTime();
             if (now < deadline) {
-                sleepNanos(Math.min(deadline - now, 50_000_000L));
+                sleepNanos(Math.min(deadline - now, 20_000_000L));
                 continue;
             }
-
-            long decodeStart = System.nanoTime();
-            Bitmap frame = source.frameAt(nextIndex);
-            long decodeNanos = System.nanoTime() - decodeStart;
-            decodeTotalNanos += decodeNanos;
-            decodeSamples++;
-
-            if (frame == null) {
-                consecutiveFailures++;
-                if (consecutiveFailures >= FAILURE_LIMIT) {
-                    status = STATUS_FAILED;
-                    Log.e("canvas: giving up after " + consecutiveFailures
-                            + " failed frames");
-                    break;
-                }
-            } else {
-                consecutiveFailures = 0;
-                if (!draw(frame)) {
-                    consecutiveFailures++;
-                    if (consecutiveFailures >= FAILURE_LIMIT) {
-                        status = STATUS_FAILED;
-                        break;
-                    }
-                } else {
-                    drawnFrames++;
-                    if (firstFrameAt == 0) {
-                        firstFrameAt = System.currentTimeMillis();
-                    }
-                }
+            FrameDecoder.Frame frame;
+            try {
+                frame = decoder.takeNext(100L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
             }
-
-            nextIndex++;
-            if (nextIndex >= frameCount) {
-                if (loop) {
-                    nextIndex = 0;
-                } else {
+            if (frame == null) {
+                if (decoder.isExhausted()) {
                     finished = true;
                     status = STATUS_FINISHED;
                     break;
                 }
+                continue;
             }
-
+            if (frame.bitmap == null) {
+                consecutiveFailures++;
+                if (consecutiveFailures >= FAILURE_LIMIT) {
+                    status = STATUS_FAILED;
+                    Log.e("canvas: giving up after " + consecutiveFailures + " failed frames");
+                    break;
+                }
+                continue;
+            }
+            boolean drawn = draw(frame.bitmap);
+            decoder.release(frame.bitmap);
+            if (!drawn) {
+                consecutiveFailures++;
+                if (consecutiveFailures >= FAILURE_LIMIT) {
+                    status = STATUS_FAILED;
+                    break;
+                }
+            } else {
+                consecutiveFailures = 0;
+                drawnFrames++;
+                if (firstFrameAt == 0) {
+                    firstFrameAt = System.currentTimeMillis();
+                }
+            }
             deadline += frameNanos;
             if (deadline < System.nanoTime()) {
-                // Drawing is slower than the requested fps: continue immediately with the
-                // next frame instead of skipping ahead on the timeline.
                 deadline = System.nanoTime();
             }
         }
 
-        if (decodeSamples > 0) {
-            averageDecodeMs = decodeTotalNanos / decodeSamples / 1_000_000L;
-        }
+        averageDecodeMs = decoder.getAverageDecodeMs();
+        decoder.stop();
         if (STATUS_RUNNING.equals(status)) {
             status = STATUS_STOPPED;
         }

@@ -476,6 +476,29 @@
       </div>
 
       <div class="card">
+        <div class="card-title" data-t="advanced.convertTitle"></div>
+        <div class="row">
+          <div class="row-text">
+            <div class="label" data-t="advanced.convertSource"></div>
+            <div class="hint" id="convertSourceHint">—</div>
+          </div>
+          <button id="convertSourcePick" class="button secondary" data-t="content.imagePick"></button>
+        </div>
+        <div class="row">
+          <div class="row-text">
+            <div class="label" data-t="advanced.convertQuality"></div>
+            <div class="hint" data-t="advanced.convertQualityHint"></div>
+          </div>
+          <input id="convertQuality" class="number" type="number" min="1" max="100" step="1" value="80" />
+        </div>
+        <div class="row actions">
+          <button id="convertStart" class="button" data-t="advanced.convertButton"></button>
+          <button id="convertUse" class="button secondary is-hidden" data-t="advanced.convertUse"></button>
+        </div>
+        <div class="card-foot" id="convertStatus" data-t="advanced.convertIdle"></div>
+      </div>
+
+      <div class="card">
         <div class="card-title" data-t="advanced.exportTitle"></div>
         <div class="row">
           <div class="row-text">

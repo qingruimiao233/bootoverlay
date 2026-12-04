@@ -1,0 +1,41 @@
+#!/system/bin/sh
+# Runs the WebP converter in its own app_process.
+# usage: convert-webp <moduleDir> <srcDir> <dstDir> <quality> <statusFile>
+MODDIR=${1:-}
+SRC=${2:-}
+DST=${3:-}
+QUALITY=${4:-80}
+STATUS=${5:-}
+
+[ -n "$MODDIR" ] || exit 2
+[ -d "$SRC" ] || { echo "source is not a directory" >&2; exit 3; }
+JAR="$MODDIR/files/runtime/overlay.jar"
+[ -r "$JAR" ] || { echo "runtime jar is missing" >&2; exit 4; }
+
+abilist=$(getprop ro.product.cpu.abilist 2>/dev/null)
+[ -n "$abilist" ] || abilist=$(getprop ro.product.cpu.abi 2>/dev/null)
+abi=${abilist%%,*}
+[ -n "$abi" ] || abi=arm64-v8a
+
+if [ -x /system/bin/app_process64 ] && { [ "$abi" = "arm64-v8a" ] || [ "$abi" = "x86_64" ]; }; then
+    APP=/system/bin/app_process64
+    LIBDIR=lib64
+else
+    if [ -x /system/bin/app_process32 ]; then
+        APP=/system/bin/app_process32
+    else
+        APP=/system/bin/app_process
+    fi
+    LIBDIR=lib
+fi
+[ -x "$APP" ] || { echo "no usable app_process" >&2; exit 5; }
+
+LD_LIBRARY_PATH="/system/$LIBDIR:/system/$LIBDIR/hw:/vendor/$LIBDIR:/vendor/$LIBDIR/egl:/vendor/$LIBDIR/hw"
+export LD_LIBRARY_PATH
+export ANDROID_ROOT=/system
+export ANDROID_DATA=/data
+export CLASSPATH="$JAR"
+export NO_ADDR_COMPAT_LAYOUT_FIXUP=1
+
+exec "$APP" /system/bin --nice-name=bootoverlay.convert \
+    bootoverlay.ConvertWebp "$SRC" "$DST" "$QUALITY" "$STATUS"

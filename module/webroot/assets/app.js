@@ -30,6 +30,8 @@
     dirs: [],
     zips: [],
     mediaZips: [],
+    convertDir: '',
+    convertTarget: '',
     playlist: [],
     previewSource: { kind: 'image', index: 0 },
     logPath: '',
@@ -274,6 +276,7 @@
     renderPatch();
     renderPlaylist();
     renderPreviewSourceHint();
+    renderConvertCard();
     applyVisibility();
     layoutStage();
   }
@@ -424,6 +427,18 @@
     confirm.onclick = null;
     document.getElementById('sheet').classList.add('show');
     document.getElementById('sheetBackdrop').classList.add('show');
+  }
+
+  /** Puts a primary action in the sheet footer next to 取消 (same height, same row). */
+  function showSheetAction(label, onAction) {
+    var confirm = document.getElementById('sheetConfirm');
+    confirm.classList.remove('is-hidden');
+    confirm.classList.remove('danger');
+    confirm.textContent = label;
+    confirm.onclick = function () {
+      closeSheet();
+      onAction();
+    };
   }
 
   function closeSheet() {
@@ -1756,20 +1771,15 @@
     loopInput.addEventListener('change', paintMode);
     paintMode();
 
-    var save = document.createElement('button');
-    save.className = 'button';
-    save.textContent = t('content.playlistSave');
-    save.addEventListener('click', function () {
+    showSheetAction(t('content.playlistSave'), function () {
       item.start = mode;
       item.delay = Math.max(0, Math.min(600000, Number(delayInput.value) || 0));
       item.duration = loopInput.checked ? 0
         : Math.max(0, Math.min(600000, Number(durationInput.value) || 0));
       item.loopUntilBoot = loopInput.checked;
-      closeSheet();
       renderPlaylist();
       savePlaylist();
     });
-    body.appendChild(save);
   }
 
   async function uploadPlaylistZip(file) {
@@ -1919,6 +1929,126 @@
 
   // ------------------------------------------------------------------ color
 
+  // ---------------------------------------------------------------- webp conversion
+
+  function renderConvertCard() {
+    var hint = document.getElementById('convertSourceHint');
+    if (!hint) {
+      return;
+    }
+    var dirs = state.dirs || [];
+    if (!state.convertDir || dirs.indexOf(state.convertDir) < 0) {
+      state.convertDir = dirs[0] || '';
+    }
+    hint.textContent = state.convertDir || t('advanced.convertNoDir');
+  }
+
+  function parseStatus(text) {
+    var fields = {};
+    String(text || '').split('\n').forEach(function (line) {
+      var index = line.indexOf('=');
+      if (index > 0) {
+        fields[line.slice(0, index).trim()] = line.slice(index + 1).trim();
+      }
+    });
+    return fields;
+  }
+
+  function renderConvertStatus(fields) {
+    var element = document.getElementById('convertStatus');
+    var use = document.getElementById('convertUse');
+    if (!element || !use) {
+      return;
+    }
+    var stateName = fields.state || 'idle';
+    var done = Number(fields.done) || 0;
+    var total = Number(fields.total) || 0;
+    state.convertTarget = '';
+    if (stateName === 'running' || stateName === 'starting') {
+      element.textContent = t('advanced.convertRunning', { done: done, total: total });
+    } else if (stateName === 'done') {
+      var target = fields.target || '';
+      state.convertTarget = target;
+      element.textContent = t('advanced.convertDone', {
+        done: done,
+        total: total,
+        target: target.replace(state.moduleDir + '/', '')
+      });
+      use.classList.remove('is-hidden');
+    } else if (stateName === 'failed') {
+      element.textContent = t('advanced.convertFailed', {
+        error: fields.error || 'unknown error'
+      });
+    } else {
+      element.textContent = t('advanced.convertIdle');
+    }
+  }
+
+  var convertTimer = null;
+
+  async function pollConvertStatus() {
+    if (state.demo) {
+      return false;
+    }
+    try {
+      var result = await runWebui('convert-status', []);
+      var fields = parseStatus(resultText(result));
+      renderConvertStatus(fields);
+      return fields.state === 'running' || fields.state === 'starting';
+    } catch (error) {
+      renderConvertStatus({ state: 'failed', error: error && error.message });
+      return false;
+    }
+  }
+
+  function startConvertPolling() {
+    if (convertTimer) {
+      clearTimeout(convertTimer);
+    }
+    var tick = async function () {
+      var more = await pollConvertStatus();
+      convertTimer = more ? setTimeout(tick, 1200) : null;
+    };
+    tick();
+  }
+
+  async function startConvert() {
+    if (!state.convertDir) {
+      toast(t('advanced.convertNoDir'), true);
+      return;
+    }
+    var quality = Math.max(1, Math.min(100, Number(document.getElementById('convertQuality').value) || 80));
+    setBusy(true);
+    try {
+      var result = await runWebui('convert-webp', [state.convertDir, String(quality)]);
+      var output = resultText(result);
+      if (result.code !== 0 || output.indexOf('started') !== 0) {
+        throw new Error(output || t('advanced.convertFailed', { error: 'convert-webp failed' }));
+      }
+      toast(t('advanced.convertStarted'));
+      startConvertPolling();
+    } catch (error) {
+      toast(t('advanced.convertFailed') + '：'
+        + (error && error.message ? error.message : error), true);
+    }
+    setBusy(false);
+  }
+
+  async function useConvertedDir() {
+    var target = state.convertTarget;
+    if (!target) {
+      return;
+    }
+    var relative = target.indexOf(state.moduleDir + '/') === 0
+      ? target.slice(state.moduleDir.length + 1) : target;
+    var ok = await saveKey('image.dir', relative);
+    if (ok) {
+      toast(t('common.saveOk'));
+      renderAll();
+      loadPreview(true);
+    }
+  }
+
   // ------------------------------------------------------------------- init
 
   function showTab(name) {
@@ -1935,6 +2065,9 @@
     }
     if (name === 'content') {
       ensureMedia();
+    }
+    if (name === 'advanced') {
+      pollConvertStatus();
     }
     window.scrollTo({ top: 0, behavior: 'auto' });
   }
@@ -2222,6 +2355,14 @@
     document.getElementById('exportLog').addEventListener('click', exportLog);
     document.getElementById('playlistAdd').addEventListener('click', openPlaylistSourcePicker);
     document.getElementById('previewSourcePick').addEventListener('click', openPreviewSourcePicker);
+    document.getElementById('convertSourcePick').addEventListener('click', function () {
+      openOptions(t('advanced.convertSource'), state.dirs || [], state.convertDir, function (picked) {
+        state.convertDir = picked;
+        renderConvertCard();
+      });
+    });
+    document.getElementById('convertStart').addEventListener('click', startConvert);
+    document.getElementById('convertUse').addEventListener('click', useConvertedDir);
     document.getElementById('playlistUpload').addEventListener('click', function () {
       document.getElementById('playlistInput').click();
     });

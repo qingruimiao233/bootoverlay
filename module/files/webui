@@ -25,6 +25,8 @@
 #    webui playlist-get                JSON list of playlist lines
 #    webui playlist-save <base64>      replace config/playlist.conf with the decoded lines
 #    webui sources                     JSON list of dirs and bootanimation zips
+#    webui convert-webp <dir> [q]      start converting media/<dir> to <dir>_webp in background
+#    webui convert-status              progress of the running/previous conversion
 #    webui reboot confirm              reboot the phone
 # =============================================================================
 
@@ -650,6 +652,51 @@ cmd_sources() {
     printf '{"dirs":%s,"zips":%s}\n' "$(media_dirs_json)" "$(media_zips_json)"
 }
 
+# ---------------------------------------------------------------- webp conversion
+
+cmd_convert_webp() {
+    dir=$(resolve_media_dir "${1:-}") || { echo "invalid directory" >&2; exit 10; }
+    [ -d "$dir" ] || { echo "directory not found" >&2; exit 11; }
+    quality=${2:-80}
+    case "$quality" in
+        ''|*[!0-9]*) quality=80 ;;
+    esac
+    [ "$quality" -lt 1 ] && quality=1
+    [ "$quality" -gt 100 ] && quality=100
+    target="${dir%/}_webp"
+    mkdir -p "$RUN" 2>/dev/null
+    status="$RUN/convert-webp.status"
+    printf 'state=starting
+done=0
+total=0
+target=%s
+error=
+' "$target" > "$status" 2>/dev/null
+    helper="$MODDIR/files/convert-webp"
+    if [ ! -x "$helper" ]; then
+        printf 'state=failed
+done=0
+total=0
+target=%s
+error=%s
+' "$target"             "files/convert-webp is missing" > "$status" 2>/dev/null
+        echo "converter helper is missing" >&2
+        exit 12
+    fi
+    nohup /system/bin/sh "$helper" "$MODDIR" "$dir" "$target" "$quality" "$status" \
+        >/dev/null 2>&1 &
+    echo "started ${target#$MODDIR/}"
+}
+
+cmd_convert_status() {
+    status="$RUN/convert-webp.status"
+    if [ ! -r "$status" ]; then
+        printf 'state=idle\n'
+        return
+    fi
+    cat "$status" 2>/dev/null
+}
+
 cmd_upload_begin() {
     target_dir=${1:-}
     if [ "$target_dir" = "." ] || [ "$target_dir" = "media" ] || [ -z "$target_dir" ]; then
@@ -809,10 +856,12 @@ case "$action" in
     playlist-get) cmd_playlist_get ;;
     playlist-save) cmd_playlist_save "${1:-}" ;;
     sources) cmd_sources ;;
+    convert-webp) cmd_convert_webp "${1:-}" "${2:-80}" ;;
+    convert-status) cmd_convert_status ;;
     reboot) cmd_reboot "${1:-}" ;;
     *)
         echo "usage: webui [json|set|media-info|frame|media-mkdir|media-delete|" \
-                "playlist-get|playlist-save|sources|" \
+                "playlist-get|playlist-save|sources|convert-webp|convert-status|" \
             "upload-begin|upload-chunk|upload-end|upload-cancel|preview|preview-frame|" \
             "preview-frames|patch|patch-status|export-log|reboot]" >&2
         exit 2

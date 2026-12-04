@@ -728,6 +728,45 @@ cmd_convert_status() {
         "$s_state" "$s_pid" "$s_done" "$s_total" "$s_target" "$s_error"
 }
 
+# Rejects bootanimation.zips whose desc.txt asks for an infinite loop ("p 0"): the module
+# needs the animation to reach its end, otherwise the overlay can never finish on its own.
+# Prints the reason on failure and returns 1.
+check_bootanim_zip() {
+    archive=${1:-}
+    [ -f "$archive" ] || { echo "zip not found" >&2; return 1; }
+    listing=$(unzip -l "$archive" 2>/dev/null | awk '{ print $4 }')
+    desc=""
+    for candidate in desc.txt DESC.txt Desc.txt; do
+        if printf '%s\n' "$listing" | grep -qx "$candidate"; then
+            desc=$candidate
+            break
+        fi
+    done
+    if [ -z "$desc" ]; then
+        for candidate in */desc.txt */DESC.txt */Desc.txt; do
+            if printf '%s\n' "$listing" | grep -qx "$candidate"; then
+                desc=$candidate
+                break
+            fi
+        done
+    fi
+    [ -n "$desc" ] || { echo "压缩包里没有 desc.txt，不是标准的 bootanimation.zip" >&2; return 1; }
+    lines=$(unzip -p "$archive" "$desc" 2>/dev/null | tr -d '\r')
+    [ -n "$lines" ] || { echo "desc.txt 是空的" >&2; return 1; }
+    # First line: width height fps, every following "p" line: p <count> <pause> <folder>
+    bad=$(printf '%s\n' "$lines" | awk '
+        NR == 1 { next }
+        $1 == "p" || $1 == "P" {
+            if ($2 !~ /^[0-9]+$/ || $2 + 0 == 0) { print NR ": " $0 }
+        }')
+    if [ -n "$bad" ]; then
+        echo "bootanimation.zip 使用了无限循环（desc.txt 里 p 0）：模块需要动画能自然播放结束，已拒绝导入。" >&2
+        echo "请把 desc.txt 中对应的 p 0 改成有限次数（例如 p 1 0 part0）后重新上传。" >&2
+        return 1
+    fi
+    return 0
+}
+
 cmd_upload_begin() {
     target_dir=${1:-}
     if [ "$target_dir" = "." ] || [ "$target_dir" = "media" ] || [ -z "$target_dir" ]; then
@@ -779,6 +818,14 @@ cmd_upload_end() {
         echo "decoded file is empty" >&2
         exit 22
     fi
+    case "$target" in
+        *.zip|*.ZIP)
+            if ! check_bootanim_zip "$target"; then
+                rm -f "$target"
+                exit 23
+            fi
+            ;;
+    esac
     echo "ok $size ${target#$MEDIA/}"
 }
 

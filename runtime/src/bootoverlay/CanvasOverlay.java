@@ -49,7 +49,6 @@ public final class CanvasOverlay implements Runnable {
     private volatile boolean finished;
     /** When set, a looping source stops after the loop that is currently playing. */
     private volatile boolean stopAtLoopEnd;
-    private volatile long stopAtLoopEndDeadline;
     private volatile String status = STATUS_STARTING;
     private volatile long drawnFrames;
     private volatile long averageDecodeMs;
@@ -107,18 +106,6 @@ public final class CanvasOverlay implements Runnable {
      * at a loop boundary, like the stock boot animation's "p 0" parts.
      */
     public void requestStopAtLoopEnd() {
-        requestStopAtLoopEnd(0);
-    }
-
-    /**
-     * Stops at the end of the loop that is playing, but never later than {@code graceMs}.
-     * A bootanimation.zip with "p 0" expands to a huge frame timeline (200 repeats), so waiting
-     * for a real loop boundary can take minutes; the deadline keeps the after_boot handover sane.
-     */
-    public void requestStopAtLoopEnd(long graceMs) {
-        if (graceMs > 0) {
-            stopAtLoopEndDeadline = System.currentTimeMillis() + graceMs;
-        }
         stopAtLoopEnd = true;
     }
 
@@ -205,11 +192,8 @@ public final class CanvasOverlay implements Runnable {
             // A loop boundary is a frame whose sequence is a multiple of frameCount. When the
             // playlist asked to hand over at the end of the current loop, stop before drawing
             // the first frame of the next loop.
-            boolean loopBoundary = loop && stopAtLoopEnd && frame.sequence > 0
-                    && frame.sequence % frameCount == 0;
-            boolean loopDeadline = loop && stopAtLoopEnd && stopAtLoopEndDeadline > 0
-                    && System.currentTimeMillis() >= stopAtLoopEndDeadline;
-            if (loopBoundary || loopDeadline) {
+            if (loop && stopAtLoopEnd && frame.sequence > 0
+                    && frame.sequence % frameCount == 0) {
                 decoder.release(frame.bitmap);
                 finished = true;
                 status = STATUS_FINISHED;

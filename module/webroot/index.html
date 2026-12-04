@@ -79,6 +79,17 @@
     <!-- ============================ 内容 ============================ -->
     <section class="page" data-page="content">
       <div class="card">
+        <div class="card-title" data-t="content.sourceTitle"></div>
+        <div class="row seg-row">
+          <div class="segmented" id="contentMode">
+            <button type="button" data-mode="image" data-t="content.sourceImage"></button>
+            <button type="button" data-mode="playlist" data-t="content.sourcePlaylist"></button>
+          </div>
+        </div>
+        <div class="card-foot" data-t="content.sourceHint"></div>
+      </div>
+
+      <div class="card">
         <div class="card-title" data-t="content.imageTitle"></div>
         <div class="row">
           <div class="row-text">
@@ -461,6 +472,37 @@
         <div class="row">
           <div class="row-text"><div class="label" data-t="advanced.fallbackH"></div></div>
           <input class="number" type="number" min="240" max="8192" step="1" data-key="fallback_height" />
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title" data-t="advanced.performanceTitle"></div>
+        <div class="row">
+          <div class="row-text">
+            <div class="label-line">
+              <div class="label" data-t="advanced.decodeThreads"></div>
+              <button class="help-button" data-help="image.decode_threads" aria-label="help">i</button>
+            </div>
+            <div class="hint" data-t="advanced.decodeThreadsHint"></div>
+          </div>
+          <input class="number" type="number" min="0" max="6" step="1" data-key="image.decode_threads" />
+        </div>
+        <div class="row">
+          <div class="row-text">
+            <div class="label-line">
+              <div class="label" data-t="advanced.rgb565"></div>
+              <button class="help-button" data-help="image.rgb565" aria-label="help">i</button>
+            </div>
+            <div class="hint" data-t="advanced.rgb565Hint"></div>
+          </div>
+          <label class="switch"><input type="checkbox" data-key="image.rgb565" /><span></span></label>
+        </div>
+        <div class="row">
+          <div class="row-text">
+            <div class="label" data-t="advanced.playlistFile"></div>
+            <div class="hint" data-t="advanced.playlistFileHint"></div>
+          </div>
+          <input class="text" type="text" data-key="playlist.file" data-t-placeholder="advanced.playlistFileHint" />
         </div>
       </div>
 

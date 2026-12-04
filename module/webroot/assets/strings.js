@@ -112,9 +112,13 @@ window.BOOTOVERLAY_STRINGS = {
     mediaDeleteConfirmBody: '将删除 {name} 及其中的 {count} 个文件，是否继续？',
     mediaFrames: '{count} 帧',
     mediaNone: '还没有自定义目录',
-    playlistTitle: '动画播放列表',
-    playlistEnable: '启用播放列表',
-    playlistEnableHint: '按下面的顺序从上到下依次播放；缩放/偏移等仍按“图片序列”里的设置',
+    sourceTitle: '内容来源',
+    sourceImage: '图片序列',
+    sourcePlaylist: '动画序列',
+    sourceHint: '图片序列 = 一段 PNG/JPG/WebP；动画序列 = 播放列表，可放多段（含 bootanimation.zip）。两者只会启用一个。',
+    playlistTitle: '动画序列（播放列表）',
+    playlistEnable: '启用动画序列',
+    playlistEnableHint: '按下面的顺序从上到下依次播放；缩放/偏移等仍按“图片序列”里的设置。开关与上面的“内容来源”联动',
     playlistEmpty: '列表为空，点“添加动画”选择一段动画',
     playlistHint: '支持标准 bootanimation.zip（desc.txt + part 分区）和 PNG 序列目录',
     playlistAdd: '添加动画',
@@ -203,6 +207,13 @@ window.BOOTOVERLAY_STRINGS = {
   },
 
   advanced: {
+    performanceTitle: '渲染性能',
+    decodeThreads: '解码线程',
+    decodeThreadsHint: '0=自动（8 核 4 个）。大分辨率高帧率动画可试 3~5，越大越吃内存',
+    rgb565: 'RGB_565 解码',
+    rgb565Hint: '更快更省内存，但会丢透明通道；只有整段动画完全不透明时才开',
+    playlistFile: '播放列表文件',
+    playlistFileHint: '相对模块目录，默认 config/playlist.conf',
     moduleTitle: '模块',
     enabled: '总开关',
     enabledHint: '关闭后开机不再叠加',
@@ -228,6 +239,14 @@ window.BOOTOVERLAY_STRINGS = {
 
   /* 属性说明：标题 + 正文（支持换行，用 \n） */
   help: {
+    'image.decode_threads': {
+      title: '解码线程（image.decode_threads）',
+      body: '渲染线程只负责画，解码由这些线程提前完成。0 表示自动：8 核及以上 4 个，4~7 核 2 个，更少 1 个。\n\n每个线程会占用一份整帧位图（1220x2712 约 13MB），线程越多内存占用越高。大分辨率高帧率动画（如 780 帧 60fps）建议 4；内存紧张的老机器建议 1~2。'
+    },
+    'image.rgb565': {
+      title: 'RGB_565 解码（image.rgb565）',
+      body: '用 16 位色深解码帧：解码更快、内存和显存占用减半。\n\n代价是没有透明通道——动画里全透明或半透明的区域会变成不透明（通常是黑色）。只有确认整段动画完全不透明（比如全屏实色动画）时才打开。'
+    },
     'playlist.enabled': {
       title: '播放列表（playlist.enabled）',
       body: '开启后按 config/playlist.conf 从上到下依次播放，每一项可以是标准 bootanimation.zip（desc.txt + part0/part1…）或 PNG 序列目录。\n\n每个项目单独设置：开始时机（开机同时 / 原动画结束后等待 N 毫秒）和显示时长（0 = 播完整个动画）。\n\n播放列表里的动画同样套用“图片序列”页的缩放、偏移、不透明度和亮度设置。'

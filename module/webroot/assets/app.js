@@ -15,7 +15,6 @@
   'use strict';
 
   var DEFAULT_MODULE_DIR = '/data/adb/modules/bootoverlay';
-  var UPLOAD_CHUNK = 96000;
   var PREVIEW_MAX_FPS = 12;
   var IMAGE_EXTENSIONS = /\.(png|jpe?g|webp)$/i;
 
@@ -272,6 +271,7 @@
     renderControls();
     renderPatch();
     renderPlaylist();
+    renderContentMode();
     renderPreviewSourceHint();
     applyVisibility();
     updateBackgroundColor();
@@ -1007,7 +1007,7 @@
         } else if (preview.seq + 1 < sequenceCount()) {
           await showSequence(preview.seq + 1);
         } else {
-          stopPlayback();
+          // "全部序列" loops: after the last item continue with the first one.
           await showSequence(0);
           return;
         }
@@ -1230,17 +1230,69 @@
     }
   }
 
-  function readFileAsDataUrl(file) {
+  function readBlobAsArrayBuffer(blob) {
     return new Promise(function (resolve, reject) {
       var reader = new FileReader();
       reader.onload = function () {
-        resolve(String(reader.result || ''));
+        resolve(reader.result);
       };
       reader.onerror = function () {
         reject(reader.error || new Error('read failed'));
       };
-      reader.readAsDataURL(file);
+      reader.readAsArrayBuffer(blob);
     });
+  }
+
+  /** Base64 of one small slice; keeps the JS heap flat for big bootanimation zips. */
+  function bytesToBase64(bytes) {
+    var binary = '';
+    var step = 0x8000;
+    for (var i = 0; i < bytes.length; i += step) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+    }
+    return btoa(binary);
+  }
+
+  /** 36 KiB is a multiple of 3, so every chunk decodes on its own (no '=' in the middle). */
+  var UPLOAD_SLICE = 36 * 1024;
+
+  /**
+   * Streams one file through the command bridge in small slices. The old code built the whole
+   * base64 string first, which froze the WebUI on multi-megabyte bootanimation zips.
+   */
+  async function uploadFileStreaming(file, dir, label, progressFrom, progressSpan) {
+    var size = Number(file.size) || 0;
+    if (size <= 0) {
+      throw new Error('empty file');
+    }
+    if (size > 300 * 1024 * 1024) {
+      throw new Error('file too large');
+    }
+    var begin = await runWebui('upload-begin', [dir, file.name]);
+    if (resultText(begin).indexOf('ok') !== 0) {
+      throw new Error(resultText(begin) || 'upload-begin failed');
+    }
+    var sent = 0;
+    while (sent < size) {
+      var end = Math.min(size, sent + UPLOAD_SLICE);
+      var buffer = await readBlobAsArrayBuffer(file.slice(sent, end));
+      var chunk = bytesToBase64(new Uint8Array(buffer));
+      var result = await withTimeout(runWebui('upload-chunk', [chunk]), 30000);
+      var output = resultText(result);
+      if (result.code !== 0 || output.indexOf('ok') !== 0) {
+        throw new Error(output || 'upload-chunk failed');
+      }
+      sent = end;
+      setUploadProgress(label, progressFrom + progressSpan * (sent / size));
+      await new Promise(function (resolve) {
+        setTimeout(resolve, 0);
+      });
+    }
+    var finished = await withTimeout(runWebui('upload-end', []), 60000);
+    if (resultText(finished).indexOf('ok') !== 0) {
+      throw new Error(resultText(finished) || 'upload-end failed');
+    }
+    return resultText(finished);
   }
 
   function setUploadProgress(text, percent) {
@@ -1272,21 +1324,12 @@
     for (var i = 0; i < images.length; i++) {
       var file = images[i];
       try {
-        var dataUrl = await readFileAsDataUrl(file);
-        var comma = dataUrl.indexOf(',');
-        var base64 = comma >= 0 ? dataUrl.slice(comma + 1) : '';
-        await runWebui('upload-begin', [dir.replace(/^media\//, ''), file.name]);
-        for (var offset = 0; offset < base64.length; offset += UPLOAD_CHUNK) {
-          await runWebui('upload-chunk', [base64.slice(offset, offset + UPLOAD_CHUNK)]);
-          var inner = Math.min(1, (offset + UPLOAD_CHUNK) / Math.max(1, base64.length));
-          setUploadProgress(
-            t('common.uploading') + ' ' + (i + 1) + '/' + images.length + ' · ' + file.name,
-            ((i + inner) / images.length) * 100);
-        }
-        var endResult = await runWebui('upload-end', []);
-        if (resultText(endResult).indexOf('ok') !== 0) {
-          throw new Error(resultText(endResult) || t('common.uploadFailed'));
-        }
+        await uploadFileStreaming(
+          file,
+          dir.replace(/^media\//, ''),
+          t('common.uploading') + ' ' + (i + 1) + '/' + images.length + ' · ' + file.name,
+          (i / images.length) * 100,
+          100 / images.length);
         uploaded++;
       } catch (error) {
         try {
@@ -1622,19 +1665,8 @@
     }
     setBusy(true);
     try {
-      var dataUrl = await readFileAsDataUrl(file);
-      var comma = dataUrl.indexOf(',');
-      var base64 = comma >= 0 ? dataUrl.slice(comma + 1) : '';
-      await runWebui('upload-begin', ['.', file.name]);
-      for (var offset = 0; offset < base64.length; offset += UPLOAD_CHUNK) {
-        await runWebui('upload-chunk', [base64.slice(offset, offset + UPLOAD_CHUNK)]);
-        setUploadProgress(t('common.uploading') + ' · ' + file.name,
-          Math.min(100, ((offset + UPLOAD_CHUNK) / Math.max(1, base64.length)) * 100));
-      }
-      var endResult = await runWebui('upload-end', []);
-      if (resultText(endResult).indexOf('ok') !== 0) {
-        throw new Error(resultText(endResult) || t('common.uploadFailed'));
-      }
+      await uploadFileStreaming(
+        file, '.', t('common.uploading') + ' · ' + file.name, 0, 100);
       setUploadProgress(t('common.uploadDone'), 100);
       setTimeout(function () {
         setUploadProgress(null);
@@ -2045,6 +2077,46 @@
     });
   }
 
+  /** Content source: image sequence or animation playlist (they are mutually exclusive). */
+  function renderContentMode() {
+    var container = document.getElementById('contentMode');
+    if (!container) {
+      return;
+    }
+    var mode = cfg('playlist.enabled') === '1' ? 'playlist' : 'image';
+    container.querySelectorAll('button').forEach(function (button) {
+      button.classList.toggle('active', button.getAttribute('data-mode') === mode);
+    });
+  }
+
+  async function setContentMode(mode) {
+    var playlist = mode === 'playlist';
+    var image = !playlist;
+    if (cfg('playlist.enabled') === (playlist ? '1' : '0')
+      && cfg('image.enabled') === (image ? '1' : '0')) {
+      return;
+    }
+    await saveKey('image.enabled', image ? '1' : '0', { silent: true });
+    await saveKey('playlist.enabled', playlist ? '1' : '0', { silent: true });
+    renderContentMode();
+    applyVisibility();
+    if (playlist && !(state.playlist || []).length) {
+      toast(t('content.playlistEmpty'));
+    }
+  }
+
+  function bindContentMode() {
+    var container = document.getElementById('contentMode');
+    if (!container) {
+      return;
+    }
+    container.querySelectorAll('button').forEach(function (button) {
+      button.addEventListener('click', function () {
+        setContentMode(button.getAttribute('data-mode'));
+      });
+    });
+  }
+
   function renderPreviewSourceHint() {
     var element = document.getElementById('previewSourceHint');
     if (!element) {
@@ -2189,6 +2261,7 @@
     bindTabs();
     bindControls();
     bindActions();
+    bindContentMode();
     bindStage();
     renderHelpList();
     document.getElementById('stageBackground').querySelectorAll('button')

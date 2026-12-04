@@ -168,6 +168,7 @@ public final class ConvertWebp {
         try {
             writer = new OutputStreamWriter(new FileOutputStream(status, false), "UTF-8");
             writer.write("state=" + state + "\n");
+            writer.write("pid=" + android.os.Process.myPid() + "\n");
             writer.write("done=" + done + "\n");
             writer.write("total=" + total + "\n");
             writer.write("target=" + target + "\n");

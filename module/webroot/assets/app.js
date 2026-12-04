@@ -327,10 +327,14 @@
     }
     if (run.result === 'ok') {
       var ms = Number(run.duration_ms) || 0;
+      var frames = Number(run.frames) || 0;
+      // Average frame rate of the last run: frames / (duration in seconds).
+      var fps = ms > 0 ? (frames * 1000 / ms) : 0;
       var key = run.mode === 'preview' ? 'home.lastPreview' : 'home.lastRun';
       return t(key, {
-        frames: Number(run.frames) || 0,
+        frames: frames,
         duration: (ms / 1000).toFixed(1) + ' ' + t('common.seconds'),
+        fps: fps.toFixed(1),
         time: formatTime(run.ended)
       });
     }
@@ -2051,6 +2055,9 @@
       if (result.code !== 0 || output.indexOf('started') !== 0) {
         throw new Error(output || t('advanced.convertFailed', { error: 'convert-webp failed' }));
       }
+      // Render the starting state right away: the first status poll is up to a second later
+      // and the bar used to stay invisible until then.
+      renderConvertStatus({ state: 'starting', done: 0, total: 0, target: '' });
       toast(t('advanced.convertStarted'));
       startConvertPolling();
     } catch (error) {

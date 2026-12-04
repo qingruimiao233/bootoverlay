@@ -683,8 +683,21 @@ error=%s
         echo "converter helper is missing" >&2
         exit 12
     fi
-    nohup /system/bin/sh "$helper" "$MODDIR" "$dir" "$target" "$quality" "$status" \
-        >/dev/null 2>&1 &
+    abilist=$(getprop ro.product.cpu.abilist 2>/dev/null)
+    [ -n "$abilist" ] || abilist=$(getprop ro.product.cpu.abi 2>/dev/null)
+    abi=${abilist%%,*}
+    [ -n "$abi" ] || abi=arm64-v8a
+    daemon="$MODDIR/files/bin/daemonize.$abi"
+    logfile="$MODDIR/log/bootoverlay.log"
+    if [ -x "$daemon" ]; then
+        # setsid + exec: the converter must survive after this shell exits (the WebUI
+        # bridge tears the session down once the command returns).
+        "$daemon" "$logfile" /system/bin/sh "$helper" \
+            "$MODDIR" "$dir" "$target" "$quality" "$status" >/dev/null 2>&1
+    else
+        nohup /system/bin/sh "$helper" "$MODDIR" "$dir" "$target" "$quality" "$status" \
+            >/dev/null 2>&1 &
+    fi
     echo "started ${target#$MODDIR/}"
 }
 
@@ -693,6 +706,16 @@ cmd_convert_status() {
     if [ ! -r "$status" ]; then
         printf 'state=idle\n'
         return
+    fi
+    state=$(sed -n 's/^state=//p' "$status" 2>/dev/null | head -n 1)
+    pid=$(sed -n 's/^pid=//p' "$status" 2>/dev/null | head -n 1)
+    if [ "$state" = "running" ] || [ "$state" = "starting" ]; then
+        if [ -n "$pid" ] && [ ! -d "/proc/$pid" ]; then
+            # The converter died (killed / crashed): do not leave the UI polling forever.
+            printf 'state=failed\npid=%s\ndone=0\ntotal=0\ntarget=%s\nerror=%s\n' \
+                "$pid" "$(sed -n 's/^target=//p' "$status" 2>/dev/null | head -n 1)" \
+                "converter process exited unexpectedly" > "$status" 2>/dev/null
+        fi
     fi
     cat "$status" 2>/dev/null
 }

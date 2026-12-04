@@ -717,7 +717,15 @@ cmd_convert_status() {
                 "converter process exited unexpectedly" > "$status" 2>/dev/null
         fi
     fi
-    cat "$status" 2>/dev/null
+    # Emit a single line: some WebUI bridges only hand back the first line of a command.
+    s_state=$(sed -n 's/^state=//p' "$status" 2>/dev/null | head -n 1)
+    s_pid=$(sed -n 's/^pid=//p' "$status" 2>/dev/null | head -n 1)
+    s_done=$(sed -n 's/^done=//p' "$status" 2>/dev/null | head -n 1)
+    s_total=$(sed -n 's/^total=//p' "$status" 2>/dev/null | head -n 1)
+    s_target=$(sed -n 's/^target=//p' "$status" 2>/dev/null | head -n 1)
+    s_error=$(sed -n 's/^error=//p' "$status" 2>/dev/null | head -n 1)
+    printf 'state=%s|pid=%s|done=%s|total=%s|target=%s|error=%s\n' \
+        "$s_state" "$s_pid" "$s_done" "$s_total" "$s_target" "$s_error"
 }
 
 cmd_upload_begin() {

@@ -32,6 +32,7 @@
     mediaZips: [],
     convertDir: '',
     convertTarget: '',
+    convertState: 'idle',
     playlist: [],
     previewSource: { kind: 'image', index: 0 },
     logPath: '',
@@ -129,7 +130,24 @@
     return { code: 0, stdout: String(value), stderr: '' };
   }
 
-  async function exec(command) {
+  var execQueue = Promise.resolve();
+
+  /**
+   * Serializes bridge calls: some managers return mixed-up output when two execs overlap.
+   */
+  function exec(command) {
+    var run = execQueue.then(function () {
+      return execOnce(command);
+    });
+    execQueue = run.then(function () {
+      return null;
+    }, function () {
+      return null;
+    });
+    return run;
+  }
+
+  async function execOnce(command) {
     var ksu = window.ksu;
     if (ksu && typeof ksu.exec === 'function') {
       var result = ksu.exec(command);
@@ -1948,8 +1966,12 @@
   }
 
   function parseStatus(text) {
+    var raw = String(text || '').trim();
     var fields = {};
-    String(text || '').split('\n').forEach(function (line) {
+    // The backend emits one pipe separated line so a bridge that only keeps the first line
+    // still returns every field; newline format is still accepted for older backends.
+    var parts = raw.indexOf('|') >= 0 ? raw.split('|') : raw.split('\n');
+    parts.forEach(function (line) {
       var index = line.indexOf('=');
       if (index > 0) {
         fields[line.slice(0, index).trim()] = line.slice(index + 1).trim();
@@ -1978,6 +2000,13 @@
       return;
     }
     var stateName = fields.state || 'idle';
+    // A poll can come back before the backend writes the status file; do not let that
+    // "idle" answer overwrite the "starting" state that was just rendered.
+    if (stateName === 'idle' && (state.convertState === 'starting'
+        || state.convertState === 'running')) {
+      return;
+    }
+    state.convertState = stateName;
     var done = Number(fields.done) || 0;
     var total = Number(fields.total) || 0;
     state.convertTarget = '';
@@ -2022,7 +2051,12 @@
     }
     try {
       var result = await runWebui('convert-status', []);
-      var fields = parseStatus(resultText(result));
+      var text = resultText(result);
+      if (text.indexOf('state=') < 0) {
+        // Empty or garbled answer: keep what the card shows instead of resetting to idle.
+        return false;
+      }
+      var fields = parseStatus(text);
       renderConvertStatus(fields);
       return fields.state === 'running' || fields.state === 'starting';
     } catch (error) {
@@ -2047,24 +2081,29 @@
       toast(t('advanced.convertNoDir'), true);
       return;
     }
-    var quality = Math.max(1, Math.min(100, Number(document.getElementById('convertQuality').value) || 80));
+    var quality = Math.max(1, Math.min(100,
+      Number(document.getElementById('convertQuality').value) || 80));
+    // Render the bar and start polling *before* the bridge call: the card used to show
+    // "还没有转换任务" until the command returned, which made the click look dead.
+    renderConvertStatus({ state: 'starting', done: 0, total: 0, target: '' });
     setBusy(true);
     try {
       var result = await runWebui('convert-webp', [state.convertDir, String(quality)]);
       var output = resultText(result);
       if (result.code !== 0 || output.indexOf('started') !== 0) {
-        throw new Error(output || t('advanced.convertFailed', { error: 'convert-webp failed' }));
+        throw new Error(output || t('advanced.convertFailed', { error: 'convert-webp' }));
       }
-      // Render the starting state right away: the first status poll is up to a second later
-      // and the bar used to stay invisible until then.
-      renderConvertStatus({ state: 'starting', done: 0, total: 0, target: '' });
       toast(t('advanced.convertStarted'));
-      startConvertPolling();
     } catch (error) {
+      renderConvertStatus({
+        state: 'failed',
+        error: error && error.message ? error.message : String(error)
+      });
       toast(t('advanced.convertFailed') + '：'
         + (error && error.message ? error.message : error), true);
     }
     setBusy(false);
+    startConvertPolling();
   }
 
   async function useConvertedDir() {
@@ -2474,6 +2513,7 @@
       });
     document.getElementById('stage').className = 'stage bg-' + preview.background;
     refresh();
+    startConvertPolling();
   }
 
   if (document.readyState === 'loading') {

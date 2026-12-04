@@ -19,8 +19,9 @@ import java.util.List;
  *
  * <ul>
  *   <li>{@code source}: {@code media/x.zip} (bootanimation.zip) or {@code media/dir} (PNG frames)</li>
- *   <li>{@code start}: {@code boot} = start with the stock boot animation,
- *       {@code after} = start {@code delay_ms} after the stock animation disappeared</li>
+ *   <li>{@code start}: {@code boot} = start with the stock boot animation (first item),
+ *       {@code after} = start {@code delay_ms} after the stock animation disappeared,
+ *       {@code prev} = start {@code delay_ms} after the previous item finished</li>
  *   <li>{@code duration_ms}: 0 = play the whole source, &gt;0 = hand over to the next item after
  *       that many milliseconds</li>
  *   <li>{@code loop_until_boot} (optional, 5th field): 1 = loop this item until the phone reaches
@@ -28,18 +29,24 @@ import java.util.List;
  * </ul>
  */
 final class PlaylistPlan {
+    /** Start together with the stock boot animation (only meaningful for the first item). */
+    static final int START_BOOT = 0;
+    /** Start delayMs after the stock boot animation disappeared. */
+    static final int START_AFTER_BOOT = 1;
+    /** Start delayMs after the previous playlist item finished. */
+    static final int START_AFTER_PREVIOUS = 2;
+
     static final class Item {
         final String source;
-        final boolean startWithBoot;
+        final int startMode;
         final int delayMs;
         final int durationMs;
         /** Loop until the phone reaches the system, then hand over at the next loop boundary. */
         final boolean loopUntilBoot;
 
-        Item(String source, boolean startWithBoot, int delayMs, int durationMs,
-             boolean loopUntilBoot) {
+        Item(String source, int startMode, int delayMs, int durationMs, boolean loopUntilBoot) {
             this.source = source;
-            this.startWithBoot = startWithBoot;
+            this.startMode = startMode;
             this.delayMs = delayMs;
             this.durationMs = durationMs;
             this.loopUntilBoot = loopUntilBoot;
@@ -47,8 +54,16 @@ final class PlaylistPlan {
 
         @Override
         public String toString() {
-            return source + " (" + (startWithBoot ? "boot" : "after+" + delayMs + "ms")
-                    + ", " + (loopUntilBoot ? "loop-until-boot"
+            String mode;
+            if (startMode == START_AFTER_PREVIOUS) {
+                mode = "prev+" + delayMs + "ms";
+            } else if (startMode == START_AFTER_BOOT) {
+                mode = "after-boot+" + delayMs + "ms";
+            } else {
+                mode = "boot";
+            }
+            return source + " (" + mode + ", "
+                    + (loopUntilBoot ? "loop-until-boot"
                             : (durationMs > 0 ? durationMs + "ms" : "full")) + ")";
         }
     }
@@ -85,9 +100,16 @@ final class PlaylistPlan {
                     Log.w("playlist: ignoring unsafe source: " + source);
                     continue;
                 }
-                if (!start.equals("boot") && !start.equals("after")) {
-                    Log.w("playlist: unsupported start mode '" + start + "', using boot");
-                    start = "boot";
+                int startMode;
+                if (start.equals("after")) {
+                    startMode = START_AFTER_BOOT;
+                } else if (start.equals("prev")) {
+                    startMode = START_AFTER_PREVIOUS;
+                } else {
+                    if (!start.equals("boot")) {
+                        Log.w("playlist: unsupported start mode '" + start + "', using boot");
+                    }
+                    startMode = START_BOOT;
                 }
                 if (delay < 0) {
                     delay = 0;
@@ -95,7 +117,7 @@ final class PlaylistPlan {
                 if (duration < 0) {
                     duration = 0;
                 }
-                items.add(new Item(source, start.equals("boot"), delay, duration, loopUntilBoot));
+                items.add(new Item(source, startMode, delay, duration, loopUntilBoot));
             }
         } catch (Throwable t) {
             Log.e("playlist: cannot read " + file.getPath(), t);
@@ -106,6 +128,16 @@ final class PlaylistPlan {
                 } catch (Throwable ignored) {
                     // nothing to do
                 }
+            }
+        }
+        // Only the first animation may start with the stock animation; everything after it
+        // starts when the previous one finished, otherwise several items would race at boot.
+        for (int i = 1; i < items.size(); i++) {
+            Item item = items.get(i);
+            if (item.startMode != START_AFTER_PREVIOUS) {
+                Log.w("playlist: item " + (i + 1) + " may not start at boot, using 'prev'");
+                items.set(i, new Item(item.source, START_AFTER_PREVIOUS, item.delayMs,
+                        item.durationMs, item.loopUntilBoot));
             }
         }
         Log.i("playlist: " + items.size() + " item(s) from " + file.getPath());

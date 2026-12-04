@@ -628,7 +628,7 @@ cmd_playlist_save() {
                 if (loop != "0" && loop != "1") { bad = 1; next }
             }
             if (src !~ /^(media\/|\/)[A-Za-z0-9._\/-]+$/) { bad = 1; next }
-            if (start != "boot" && start != "after") { bad = 1; next }
+            if (start != "boot" && start != "after" && start != "prev") { bad = 1; next }
             if (delay !~ /^[0-9]+$/ || dur !~ /^[0-9]+$/) { bad = 1; next }
             if (delay + 0 > 600000 || dur + 0 > 600000) { bad = 1; next }
             n++

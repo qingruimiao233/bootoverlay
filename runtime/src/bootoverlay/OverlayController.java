@@ -174,6 +174,7 @@ public final class OverlayController {
 
     private void runPlaylist(List<PlaylistPlan.Item> items) {
         long overlayStart = System.currentTimeMillis();
+        long previousEndedAt = 0L;
         int index = 0;
         while (playlistRunning && index < items.size()) {
             PlaylistPlan.Item item = items.get(index);
@@ -181,7 +182,9 @@ public final class OverlayController {
             playlistItemLabel = item.source;
 
             long due;
-            if (item.startWithBoot) {
+            if (item.startMode == PlaylistPlan.START_AFTER_PREVIOUS && previousEndedAt > 0) {
+                due = previousEndedAt + item.delayMs;
+            } else if (item.startMode == PlaylistPlan.START_BOOT) {
                 due = overlayStart;
             } else {
                 while (playlistRunning && bootEndedAt == 0) {
@@ -198,6 +201,7 @@ public final class OverlayController {
 
             CanvasPipeline pipeline = startItem(item, index);
             if (pipeline == null) {
+                previousEndedAt = System.currentTimeMillis();
                 index++;
                 continue;
             }
@@ -232,6 +236,7 @@ public final class OverlayController {
             Log.i("playlist: item " + (index + 1) + "/" + items.size() + " finished ("
                     + item.source + ", " + itemFrames + " frames)");
             pipeline.stopRenderer();
+            previousEndedAt = System.currentTimeMillis();
             index++;
         }
         playlistFinished = true;

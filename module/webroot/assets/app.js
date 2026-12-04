@@ -185,6 +185,7 @@
       state.dirs = data.dirs || [];
       state.zips = data.zips || [];
       state.playlist = (data.playlist || []).map(parsePlaylistLine).filter(Boolean);
+      normalizePlaylist();
       state.logPath = data.logPath || '';
       state.config = data.config || {};
       state.demo = false;
@@ -1416,7 +1417,8 @@
     }
     return {
       source: parts[0].trim(),
-      start: parts[1].trim() === 'after' ? 'after' : 'boot',
+      start: parts[1].trim() === 'after' ? 'after'
+        : (parts[1].trim() === 'prev' ? 'prev' : 'boot'),
       delay: Math.max(0, Number(parts[2]) || 0),
       duration: Math.max(0, Number(parts[3]) || 0),
       loopUntilBoot: parts.length >= 5 && parts[4].trim() === '1'
@@ -1430,9 +1432,16 @@
   }
 
   function playlistTimingText(item) {
-    var start = item.start === 'after'
-      ? t('content.playlistItemAfter', { ms: item.delay || 0 })
-      : t('content.playlistItemBoot');
+    var start;
+    if (item.start === 'prev') {
+      start = item.delay > 0
+        ? t('content.playlistItemPrevWait', { ms: item.delay })
+        : t('content.playlistItemPrev');
+    } else if (item.start === 'after') {
+      start = t('content.playlistItemAfter', { ms: item.delay || 0 });
+    } else {
+      start = t('content.playlistItemBoot');
+    }
     var duration = item.loopUntilBoot
       ? t('content.playlistLoopSummary')
       : (item.duration > 0
@@ -1506,7 +1515,22 @@
     });
   }
 
+  function normalizePlaylist() {
+    (state.playlist || []).forEach(function (item, index) {
+      if (index === 0) {
+        if (item.start !== 'after') {
+          item.start = 'boot';
+        }
+      } else if (item.start !== 'prev') {
+        // Items after the first one start when the previous one finished; an old "boot" or
+        // "after" value would otherwise start several animations at the same moment.
+        item.start = 'prev';
+      }
+    });
+  }
+
   async function savePlaylist(options) {
+    normalizePlaylist();
     if (state.demo) {
       return true;
     }
@@ -1651,16 +1675,25 @@
     startLabel.textContent = t('content.playlistStart');
     body.appendChild(startLabel);
 
+    var first = index === 0;
     var bootButton = document.createElement('button');
     bootButton.className = 'option';
     bootButton.textContent = t('content.playlistStartBoot');
     var afterButton = document.createElement('button');
     afterButton.className = 'option';
     afterButton.textContent = t('content.playlistStartAfter');
-    body.appendChild(bootButton);
-    body.appendChild(afterButton);
+    var prevButton = document.createElement('button');
+    prevButton.className = 'option';
+    prevButton.textContent = t('content.playlistStartPrev');
+    if (first) {
+      body.appendChild(bootButton);
+      body.appendChild(afterButton);
+    } else {
+      body.appendChild(prevButton);
+    }
 
-    var delayRow = playlistSheetRow(t('content.playlistDelay'), null);
+    var delayRow = playlistSheetRow(t('content.playlistDelay'),
+      first ? null : t('content.playlistDelayHint'));
     var delayInput = document.createElement('input');
     delayInput.className = 'number';
     delayInput.type = 'number';
@@ -1683,11 +1716,17 @@
     durationRow.appendChild(durationInput);
     body.appendChild(durationRow);
 
-    var mode = item.start === 'after' ? 'after' : 'boot';
+    var mode = first ? (item.start === 'after' ? 'after' : 'boot') : 'prev';
     function paintMode() {
-      bootButton.classList.toggle('selected', mode === 'boot');
-      afterButton.classList.toggle('selected', mode === 'after');
-      delayRow.classList.toggle('is-hidden', mode !== 'after');
+      if (first) {
+        bootButton.classList.toggle('selected', mode === 'boot');
+        afterButton.classList.toggle('selected', mode === 'after');
+        delayRow.classList.toggle('is-hidden', mode !== 'after');
+      } else {
+        prevButton.classList.add('selected');
+        delayRow.classList.remove('is-hidden');
+      }
+      durationRow.classList.toggle('is-hidden', loopInput.checked);
     }
     bootButton.addEventListener('click', function () {
       mode = 'boot';
@@ -1697,7 +1736,10 @@
       mode = 'after';
       paintMode();
     });
-    paintMode();
+    prevButton.addEventListener('click', function () {
+      mode = 'prev';
+      paintMode();
+    });
 
     var loopRow = playlistSheetRow(t('content.playlistLoopLabel'),
       t('content.playlistLoopHint'));
@@ -1711,6 +1753,8 @@
     loopSwitch.appendChild(loopKnob);
     loopRow.appendChild(loopSwitch);
     body.appendChild(loopRow);
+    loopInput.addEventListener('change', paintMode);
+    paintMode();
 
     var save = document.createElement('button');
     save.className = 'button';
@@ -1718,7 +1762,8 @@
     save.addEventListener('click', function () {
       item.start = mode;
       item.delay = Math.max(0, Math.min(600000, Number(delayInput.value) || 0));
-      item.duration = Math.max(0, Math.min(600000, Number(durationInput.value) || 0));
+      item.duration = loopInput.checked ? 0
+        : Math.max(0, Math.min(600000, Number(durationInput.value) || 0));
       item.loopUntilBoot = loopInput.checked;
       closeSheet();
       renderPlaylist();

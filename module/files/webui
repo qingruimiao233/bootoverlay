@@ -9,7 +9,6 @@
 #  usage:
 #    webui json                        snapshot used by the UI
 #    webui set <key> <value>           validated single key write
-#    webui frames <dir>                JSON list of frames in media/<dir>
 #    webui media-info                  JSON list of directories with counts
 #    webui frame <path>                base64 of one image (fallback preview)
 #    webui preview-frame <path> [seq]  copy a frame into webroot and print its URL
@@ -21,7 +20,6 @@
 #    webui upload-cancel               drop the pending upload
 #    webui preview [ms]                play the overlay once, in the background
 #    webui patch <args...>             forward to files/bootanim-patch
-#    webui log [lines]                 tail of the runtime log
 #    webui patch-status                full patch status (cached for the next load)
 #    webui export-log                  copy the log into <module>/log
 #    webui playlist-get                JSON list of playlist lines
@@ -249,23 +247,6 @@ is_zip() {
     return 1
 }
 
-# Emits a JSON array of frames for one directory: [{"name":..,"size":..},...]
-frames_json() {
-    dir=$1
-    stat -c '%n|%s' \
-        "$dir"/*.png "$dir"/*.PNG "$dir"/*.jpg "$dir"/*.JPG \
-        "$dir"/*.jpeg "$dir"/*.JPEG "$dir"/*.webp "$dir"/*.WEBP 2>/dev/null \
-        | awk -F'|' 'BEGIN { printf "["; first = 1 }
-            {
-                name = $1
-                sub(/.*\//, "", name)
-                if (!first) printf ","
-                first = 0
-                printf "{\"name\":\"%s\",\"size\":%s}", name, $2 + 0
-            }
-            END { printf "]" }'
-}
-
 # Directories below media/ as a JSON array (paths relative to the module).
 media_dirs_json() {
     for path in "$MEDIA"/*/; do
@@ -382,6 +363,7 @@ cmd_json() {
     stale=0
     [ -f "$SNAP" ] || stale=1
     [ "$CONFIG" -nt "$SNAP" ] && stale=1
+    [ "$MODDIR/module.prop" -nt "$SNAP" ] && stale=1
     [ "$LAST_RUN" -nt "$SNAP" ] && stale=1
     [ "$MEDIA" -nt "$SNAP" ] && stale=1
     [ "$PLAYLIST" -nt "$SNAP" ] && stale=1
@@ -469,12 +451,6 @@ cmd_set() {
         printf '%s=%s\n' "$key" "$value" >> "$CONFIG" || { echo "write failed" >&2; exit 6; }
     fi
     echo "ok"
-}
-
-cmd_frames() {
-    dir=$(resolve_media_dir "${1:-}") || { echo "invalid directory" >&2; exit 10; }
-    [ -d "$dir" ] || { echo "directory not found" >&2; exit 11; }
-    printf '{"dir":"%s","frames":%s}\n' "${1#media/}" "$(frames_json "$dir")"
 }
 
 cmd_media_info() {
@@ -738,18 +714,6 @@ cmd_preview() {
     echo "started ${ms}ms"
 }
 
-cmd_log() {
-    lines=${1:-200}
-    case "$lines" in
-        ''|*[!0-9]*) lines=200 ;;
-    esac
-    if [ -r "$LOG" ]; then
-        tail -n "$lines" "$LOG"
-    else
-        echo "log file not found: $LOG"
-    fi
-}
-
 # Copies the runtime log into <module>/log/ and prints the new path. Everything stays
 # inside the module directory, so no share sheet or file manager is involved.
 cmd_export_log() {
@@ -809,7 +773,6 @@ shift 2>/dev/null
 case "$action" in
     json) cmd_json ;;
     set) cmd_set "${1:-}" "${2:-}" ;;
-    frames) cmd_frames "${1:-}" ;;
     media-info) cmd_media_info ;;
     frame) cmd_frame "${1:-}" ;;
     preview-frame) cmd_preview_frame "${1:-}" "${2:-0}" ;;
@@ -829,7 +792,6 @@ case "$action" in
             exit 7
         fi
         ;;
-    log) cmd_log "${1:-200}" ;;
     patch-status) cmd_patch_status ;;
     export-log) cmd_export_log ;;
     playlist-get) cmd_playlist_get ;;
@@ -837,10 +799,10 @@ case "$action" in
     sources) cmd_sources ;;
     reboot) cmd_reboot "${1:-}" ;;
     *)
-        echo "usage: webui [json|set|frames|media-info|frame|media-mkdir|media-delete|" \
+        echo "usage: webui [json|set|media-info|frame|media-mkdir|media-delete|" \
                 "playlist-get|playlist-save|sources|" \
             "upload-begin|upload-chunk|upload-end|upload-cancel|preview|preview-frame|" \
-            "preview-frames|patch|log|patch-status|export-log|reboot]" >&2
+            "preview-frames|patch|patch-status|export-log|reboot]" >&2
         exit 2
         ;;
 esac

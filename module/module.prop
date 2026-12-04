@@ -1,6 +1,6 @@
 id=bootoverlay
 name=BootOverlay
-version=v1.2.1
-versionCode=10201
+version=v1.2.2
+versionCode=10202
 author=BootOverlay Project
 description=Overlays a custom PNG sequence or MP4 clip on top of the stock boot animation. KernelSU / Magisk / APatch.

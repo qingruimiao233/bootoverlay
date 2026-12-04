@@ -271,7 +271,6 @@
     renderControls();
     renderPatch();
     renderPlaylist();
-    renderContentMode();
     renderPreviewSourceHint();
     applyVisibility();
     updateBackgroundColor();
@@ -1825,8 +1824,14 @@
   }
 
   function composeColor() {
-    var color = parseColor(document.getElementById('bgColor').value + 'FF');
+    // parseColor treats 8 hex digits as #AARRGGBB, so the 6 digit value must be parsed on its
+    // own: appending 'FF' used to turn #000000 into #000000FF (alpha 0, blue) - the colour
+    // picker did nothing.
+    var color = parseColor(document.getElementById('bgColor').value);
     var alpha = Number(document.getElementById('bgAlpha').value);
+    if (!Number.isFinite(alpha)) {
+      alpha = 0;
+    }
     return '#' + toHex2(alpha) + toHex2(color.r) + toHex2(color.g) + toHex2(color.b);
   }
 
@@ -1936,7 +1941,10 @@
     document.querySelectorAll('[data-picker]').forEach(function (button) {
       button.addEventListener('click', function () {
         var key = button.getAttribute('data-key');
-        var options = state.dirs;
+        var options = state.dirs || [];
+        if (button.getAttribute('data-picker') === 'sources') {
+          options = options.concat(state.zips || []);
+        }
         openOptions(t('content.imageDir'),
           options, cfg(key), async function (picked) {
             var ok = await saveKey(key, picked);
@@ -2074,46 +2082,6 @@
         openInfoSheet(help[key].title || key, help[key].body || '');
       });
       container.appendChild(item);
-    });
-  }
-
-  /** Content source: image sequence or animation playlist (they are mutually exclusive). */
-  function renderContentMode() {
-    var container = document.getElementById('contentMode');
-    if (!container) {
-      return;
-    }
-    var mode = cfg('playlist.enabled') === '1' ? 'playlist' : 'image';
-    container.querySelectorAll('button').forEach(function (button) {
-      button.classList.toggle('active', button.getAttribute('data-mode') === mode);
-    });
-  }
-
-  async function setContentMode(mode) {
-    var playlist = mode === 'playlist';
-    var image = !playlist;
-    if (cfg('playlist.enabled') === (playlist ? '1' : '0')
-      && cfg('image.enabled') === (image ? '1' : '0')) {
-      return;
-    }
-    await saveKey('image.enabled', image ? '1' : '0', { silent: true });
-    await saveKey('playlist.enabled', playlist ? '1' : '0', { silent: true });
-    renderContentMode();
-    applyVisibility();
-    if (playlist && !(state.playlist || []).length) {
-      toast(t('content.playlistEmpty'));
-    }
-  }
-
-  function bindContentMode() {
-    var container = document.getElementById('contentMode');
-    if (!container) {
-      return;
-    }
-    container.querySelectorAll('button').forEach(function (button) {
-      button.addEventListener('click', function () {
-        setContentMode(button.getAttribute('data-mode'));
-      });
     });
   }
 
@@ -2261,7 +2229,6 @@
     bindTabs();
     bindControls();
     bindActions();
-    bindContentMode();
     bindStage();
     renderHelpList();
     document.getElementById('stageBackground').querySelectorAll('button')

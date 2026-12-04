@@ -79,17 +79,6 @@
     <!-- ============================ 内容 ============================ -->
     <section class="page" data-page="content">
       <div class="card">
-        <div class="card-title" data-t="content.sourceTitle"></div>
-        <div class="row seg-row">
-          <div class="segmented" id="contentMode">
-            <button type="button" data-mode="image" data-t="content.sourceImage"></button>
-            <button type="button" data-mode="playlist" data-t="content.sourcePlaylist"></button>
-          </div>
-        </div>
-        <div class="card-foot" data-t="content.sourceHint"></div>
-      </div>
-
-      <div class="card">
         <div class="card-title" data-t="content.imageTitle"></div>
         <div class="row">
           <div class="row-text">
@@ -103,7 +92,7 @@
             <div class="label" data-t="content.imageDir"></div>
             <div class="hint" id="imageDirHint">—</div>
           </div>
-          <button class="button secondary" data-picker="dirs" data-key="image.dir" data-t="content.imagePick"></button>
+          <button class="button secondary" data-picker="sources" data-key="image.dir" data-t="content.imagePick"></button>
         </div>
         <div class="row" data-show-if="image.enabled=1">
           <div class="row-text">
@@ -177,17 +166,17 @@
           </div>
           <input class="number" type="number" min="0" max="200" step="1" data-key="image.brightness" />
         </div>
-      </div>
 
-      <div class="card">
-        <div class="card-title" data-t="content.playlistTitle"></div>
+        <div class="row card-subtitle-row">
+          <div class="label" data-t="content.playlistTitle"></div>
+        </div>
         <div class="row">
           <div class="row-text">
             <div class="label-line">
               <div class="label" data-t="content.playlistEnable"></div>
               <button class="help-button" data-help="playlist.enabled" aria-label="help">i</button>
             </div>
-            <div class="hint" data-t="content.playlistEnableHint"></div>
+            <div class="hint" data-t="content.playlistZipNote"></div>
           </div>
           <label class="switch"><input type="checkbox" data-key="playlist.enabled" /><span></span></label>
         </div>

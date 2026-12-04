@@ -123,18 +123,17 @@ public final class OverlayController {
 
     private void startImage() {
         String configured = config.getText("image.dir", "media/sample");
-        File directory = resolve(configured);
-        int fps = config.getInt("image.fps", 15, 1, 240);
-        Log.i("image: loading sequence from " + directory.getPath());
+        File source = resolve(configured);
+        Log.i("image: loading sequence from " + source.getPath());
 
-        PngFrameSource source = PngFrameSource.scan(directory, fps, rgb565);
-        if (source == null) {
+        FrameSource frames = openSource(source);
+        if (frames == null) {
             return;
         }
         try {
             SurfaceLayer layer = factory.createLayer("BootOverlayImage", screenWidth, screenHeight);
             layer.setZ(SurfaceControlFactory.Z_TOP);
-            CanvasOverlay overlay = new CanvasOverlay(layer, source, screenWidth, screenHeight,
+            CanvasOverlay overlay = new CanvasOverlay(layer, frames, screenWidth, screenHeight,
                     config.getFit("image.fit", Geometry.FIT_CONTAIN),
                     config.getInt("image.scale", 100, 1, 2000),
                     config.getInt("image.offset_x", 0, -8192, 8192),
@@ -148,11 +147,11 @@ public final class OverlayController {
             image = new CanvasPipeline();
             image.layer = layer;
             image.overlay = overlay;
-            image.source = source;
+            image.source = frames;
             overlay.start();
         } catch (Throwable t) {
             Log.e("image: overlay could not start", t);
-            source.close();
+            frames.close();
         }
     }
 

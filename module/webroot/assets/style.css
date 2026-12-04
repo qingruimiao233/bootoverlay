@@ -970,6 +970,17 @@ input[type='range'] {
   display: none;
 }
 
+.card-subtitle-row {
+  margin-top: 6px;
+  border-top: 1px solid var(--divider);
+  padding-top: 16px;
+}
+
+.card-subtitle-row .label {
+  font-size: 15px;
+  font-weight: 700;
+}
+
 .playlist-list {
   margin: 2px 0 8px;
 }

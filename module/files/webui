@@ -673,7 +673,7 @@ target=%s
 error=
 ' "$target" > "$status" 2>/dev/null
     helper="$MODDIR/files/convert-webp"
-    if [ ! -x "$helper" ]; then
+    if [ ! -f "$helper" ]; then
         printf 'state=failed
 done=0
 total=0

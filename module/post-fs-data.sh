@@ -14,6 +14,7 @@ LAUNCHER="$MODDIR/files/launcher"
 chmod 0755 "$MODDIR/post-fs-data.sh" "$MODDIR/service.sh" "$MODDIR/uninstall.sh" \
     "$LAUNCHER" 2>/dev/null
 chmod 0755 "$MODDIR"/files/bin/daemonize.* 2>/dev/null
+chmod 0755 "$MODDIR/files/convert-webp" 2>/dev/null
 
 # Keep the previous boot's log for post-mortem debugging.
 if [ -f "$LOG" ]; then

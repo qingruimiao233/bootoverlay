@@ -1,5 +1,17 @@
 # 更新日志
 
+## v1.2.8
+
+- **修复“循环播放 + after_boot=finish”卡到 5 分钟兜底**：循环动画永远播不完，finish 模式一直
+  等不到结束；现在开机动画结束后会让当前循环播完就退出（日志会写
+  `animation loops, will stop at the end of the current loop`），最长只多等一个循环。
+- **修复格式转换“无法使用”**：`files/convert-webp` 在刷入后没有可执行位，后端只检查可执行位
+  就报 “files/convert-webp is missing”。现在后端改用 `sh` 调用，安装脚本和 post-fs-data 也会
+  补上 0755，两种情况下都能正常转换。
+- 之前那个“转换卡住”的问题已在上个版本用 daemonize 启动 + pid 检测覆盖。
+
+---
+
 ## v1.2.7
 
 - **格式转换更稳**：转换进程改用模块自带的 `daemonize` 启动（setsid），不会因为命令桥断开

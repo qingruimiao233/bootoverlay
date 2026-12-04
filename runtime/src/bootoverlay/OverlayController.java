@@ -96,6 +96,19 @@ public final class OverlayController {
         return playlistMode;
     }
 
+    /** True when the single animation source loops, so it can never finish by itself. */
+    public boolean isLooping() {
+        return !playlistMode && image != null && image.overlay != null
+                && config.getBoolean("image.loop", true);
+    }
+
+    /** Asks the single animation renderer to stop at the end of the loop that is playing. */
+    public void requestStopAtLoopEnd() {
+        if (!playlistMode && image != null && image.overlay != null) {
+            image.overlay.requestStopAtLoopEnd();
+        }
+    }
+
     /** Called by Main once the stock boot animation disappeared. */
     public void onBootEnded() {
         if (bootEndedAt == 0) {

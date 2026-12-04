@@ -85,6 +85,7 @@ set_perm "$MODPATH/files/launcher" 0 0 0755
 set_perm "$MODPATH/files/preview" 0 0 0755
 set_perm "$MODPATH/files/bootanim-patch" 0 0 0755
 set_perm "$MODPATH/files/webui" 0 0 0755
+set_perm "$MODPATH/files/convert-webp" 0 0 0755
 for abi in arm64-v8a armeabi-v7a x86_64 x86; do
     if [ -f "$MODPATH/files/bin/daemonize.$abi" ]; then
         set_perm "$MODPATH/files/bin/daemonize.$abi" 0 0 0755

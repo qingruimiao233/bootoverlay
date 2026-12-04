@@ -15,7 +15,7 @@ import java.io.File;
  */
 public final class Main {
     /** Fallback when module.prop cannot be read; module.prop is the real version. */
-    public static final String VERSION = "1.2.7";
+    public static final String VERSION = "1.2.8";
 
     private static final String DEFAULT_MODULE_DIR = "/data/adb/modules/bootoverlay";
     /** Default log inside the module directory; --log can override it. */
@@ -375,6 +375,13 @@ public final class Main {
                             + " frames=" + framesAtBootEnd);
                     controller.onBootEnded();
                     scheduleAfterBootStop();
+                    if ("finish".equals(afterBootMode) && controller.isLooping()) {
+                        // A looping sequence never "finishes"; stop at the end of the loop that
+                        // is playing when the system comes up instead of waiting for the 5
+                        // minute hard limit.
+                        controller.requestStopAtLoopEnd();
+                        Log.i("main: animation loops, will stop at the end of the current loop");
+                    }
                 }
                 if (bootEndSeen && shouldStopAfterBoot(System.currentTimeMillis() - bootEndedAt)) {
                     beginShutdown("after_boot=" + afterBootMode + " satisfied");

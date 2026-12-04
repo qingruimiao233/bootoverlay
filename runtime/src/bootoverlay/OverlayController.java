@@ -67,7 +67,6 @@ public final class OverlayController {
     private volatile int playlistItemCount;
     private volatile String playlistItemLabel = "";
     private volatile long playlistFrames;
-    private int backgroundColor;
 
     public OverlayController(SurfaceControlFactory factory, Config config, File moduleDir,
                              int screenWidth, int screenHeight) {
@@ -79,20 +78,6 @@ public final class OverlayController {
         this.hardwareCanvas = config.getBoolean("hardware_canvas", false);
         this.rgb565 = config.getBoolean("image.rgb565", false);
         this.decodeThreads = config.getInt("image.decode_threads", 0, 0, 6);
-        this.backgroundColor = parseColor(config.getText("background_color", "#00000000"));
-    }
-
-    /** Canvas layers get an optional solid background so a linger can hide the launcher. */
-    private static int parseColor(String value) {
-        if (value == null || value.trim().length() == 0) {
-            return 0;
-        }
-        try {
-            return android.graphics.Color.parseColor(value.trim());
-        } catch (Throwable t) {
-            Log.w("overlay: background_color '" + value + "' is not a valid color, ignoring it");
-            return 0;
-        }
     }
 
     public void start() {
@@ -141,7 +126,6 @@ public final class OverlayController {
                     config.getInt("image.alpha", 100, 0, 100) * 255 / 100,
                     config.getBoolean("image.loop", true),
                     hardwareCanvas,
-                    backgroundColor,
                     config.getInt("image.brightness", 100, 0, 200),
                     decodeThreads);
             image = new CanvasPipeline();
@@ -219,11 +203,25 @@ public final class OverlayController {
             }
             long endAt = item.durationMs > 0
                     ? System.currentTimeMillis() + item.durationMs : Long.MAX_VALUE;
+            boolean stopRequested = false;
             while (playlistRunning) {
                 if (System.currentTimeMillis() >= endAt) {
                     break;
                 }
-                if (item.durationMs <= 0 && pipeline.overlay != null
+                if (item.loopUntilBoot && pipeline.overlay != null) {
+                    if (!stopRequested && bootEndedAt != 0) {
+                        // Ask the renderer to stop at the end of the loop that is playing now,
+                        // so the next item starts on a loop boundary (stock boot animation
+                        // behaves the same way for "p 0" parts).
+                        pipeline.overlay.requestStopAtLoopEnd();
+                        stopRequested = true;
+                        Log.i("playlist: item " + (index + 1) + " will hand over at the loop end"
+                                + " (system booted)");
+                    }
+                    if (pipeline.overlay.isFinished()) {
+                        break;
+                    }
+                } else if (item.durationMs <= 0 && pipeline.overlay != null
                         && pipeline.overlay.isFinished()) {
                     break;
                 }
@@ -255,9 +253,8 @@ public final class OverlayController {
                     config.getInt("image.offset_x", 0, -8192, 8192),
                     config.getInt("image.offset_y", 0, -8192, 8192),
                     config.getInt("image.alpha", 100, 0, 100) * 255 / 100,
-                    false,
+                    item.loopUntilBoot,
                     hardwareCanvas,
-                    backgroundColor,
                     config.getInt("image.brightness", 100, 0, 200),
                     decodeThreads);
             playlistLayer.overlay = overlay;

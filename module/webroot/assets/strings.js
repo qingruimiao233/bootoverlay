@@ -112,6 +112,8 @@ window.BOOTOVERLAY_STRINGS = {
     mediaDeleteConfirmBody: '将删除 {name} 及其中的 {count} 个文件，是否继续？',
     mediaFrames: '{count} 帧',
     mediaNone: '还没有自定义目录',
+    mediaZips: 'bootanimation.zip',
+    mediaDeleteZipConfirm: '将删除 {name}（{bytes}），是否继续？',
     playlistTitle: '播放序列',
     playlistEnable: '启用播放序列',
     playlistZipNote: '标准 bootanimation.zip 需要自行在动画文件里修改帧率与比例',
@@ -141,6 +143,9 @@ window.BOOTOVERLAY_STRINGS = {
     playlistSave: '保存',
     playlistSaved: '播放列表已保存',
     playlistSaveFailed: '播放列表保存失败',
+    playlistLoopLabel: '循环到系统启动',
+    playlistLoopHint: '系统启动后完成当前循环，再切到下一段（类似安卓原生动画的 p 0）',
+    playlistLoopSummary: '循环到开机完成',
     playlistPreview: '预览',
   },
 

@@ -471,12 +471,19 @@ cmd_media_info() {
         first=0
         printf '{"name":"%s","frames":%s,"bytes":%s}' "$name" "${1:-0}" "${2:-0}"
     done
+    printf '],"zips":['
+    first=1
+    for path in "$MEDIA"/*.zip "$MEDIA"/*/*.zip; do
+        [ -f "$path" ] || continue
+        name=${path#"$MEDIA"/}
+        bytes=$(stat -c '%s' "$path" 2>/dev/null)
+        [ "$first" = "1" ] || printf ','
+        first=0
+        printf '{"name":"%s","bytes":%s}' "$name" "${bytes:-0}"
+    done
     printf ']}\n'
 }
 
-# Copies one frame into webroot/preview.<ext> and prints the URL to load. Serving the
-# image over HTTP avoids large base64 strings on the command bridge and works even with
-# a strict img-src policy.
 cmd_preview_frame() {
     path=$(resolve_media_file "${1:-}") || { echo "invalid path" >&2; exit 10; }
     [ -f "$path" ] || { echo "frame not found" >&2; exit 11; }
@@ -615,17 +622,22 @@ cmd_playlist_save() {
             start = $2; gsub(/^[ \t]+|[ \t]+$/, "", start)
             delay = $3; gsub(/^[ \t]+|[ \t]+$/, "", delay)
             dur = $4; gsub(/^[ \t]+|[ \t]+$/, "", dur)
+            loop = "0"
+            if (NF >= 5) {
+                loop = $5; gsub(/^[ \t]+|[ \t]+$/, "", loop)
+                if (loop != "0" && loop != "1") { bad = 1; next }
+            }
             if (src !~ /^(media\/|\/)[A-Za-z0-9._\/-]+$/) { bad = 1; next }
             if (start != "boot" && start != "after") { bad = 1; next }
             if (delay !~ /^[0-9]+$/ || dur !~ /^[0-9]+$/) { bad = 1; next }
             if (delay + 0 > 600000 || dur + 0 > 600000) { bad = 1; next }
             n++
             if (n > 50) { bad = 1; next }
-            printf "%s|%s|%d|%d\n", src, start, delay, dur
+            printf "%s|%s|%d|%d|%d\n", src, start, delay, dur, loop + 0
         }
         END { if (bad) exit 9 }' "$RUN/playlist.new" > "$RUN/playlist.filtered" || {
         rm -f "$RUN/playlist.new" "$RUN/playlist.filtered"
-        echo "invalid playlist line (expected source|boot|after|delay|duration)" >&2
+        echo "invalid playlist line (expected source|start|delay|duration[|loop])" >&2
         exit 5
     }
     mv -f "$RUN/playlist.filtered" "$PLAYLIST" 2>/dev/null \

@@ -69,11 +69,14 @@ WebUI「内容」页的**动画播放列表**卡片：
 列表保存在 `config/playlist.conf`，一行一段：
 
 ```
-# 来源|开始方式|等待毫秒|持续毫秒
-media/anim1.zip|boot|0|0
-media/anim2.zip|after|3000|0
-media/sample|after|10000|8000
+# 来源|开始方式|等待毫秒|持续毫秒|循环到开机完成(可选)
+media/anim1.zip|boot|0|0|1
+media/anim2.zip|after|3000|0|0
+media/sample|after|10000|8000|0
 ```
+
+第 5 列写 `1` 表示这一段会一直循环，等手机进入系统后完成当前循环再切到下一段
+（和安卓原生 bootanimation 里 `p 0` 的行为一致）。
 
 - 来源可以是 `media/xxx.zip`（bootanimation.zip）或 `media/目录`（PNG 序列）；
 - 播放列表模式下 `after_boot` 定时器自动停用，由列表自己控制时间；

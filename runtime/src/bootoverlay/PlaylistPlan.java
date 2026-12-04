@@ -23,6 +23,8 @@ import java.util.List;
  *       {@code after} = start {@code delay_ms} after the stock animation disappeared</li>
  *   <li>{@code duration_ms}: 0 = play the whole source, &gt;0 = hand over to the next item after
  *       that many milliseconds</li>
+ *   <li>{@code loop_until_boot} (optional, 5th field): 1 = loop this item until the phone reaches
+ *       the system, finish the loop that is playing, then continue with the next item</li>
  * </ul>
  */
 final class PlaylistPlan {
@@ -31,18 +33,23 @@ final class PlaylistPlan {
         final boolean startWithBoot;
         final int delayMs;
         final int durationMs;
+        /** Loop until the phone reaches the system, then hand over at the next loop boundary. */
+        final boolean loopUntilBoot;
 
-        Item(String source, boolean startWithBoot, int delayMs, int durationMs) {
+        Item(String source, boolean startWithBoot, int delayMs, int durationMs,
+             boolean loopUntilBoot) {
             this.source = source;
             this.startWithBoot = startWithBoot;
             this.delayMs = delayMs;
             this.durationMs = durationMs;
+            this.loopUntilBoot = loopUntilBoot;
         }
 
         @Override
         public String toString() {
             return source + " (" + (startWithBoot ? "boot" : "after+" + delayMs + "ms")
-                    + ", " + (durationMs > 0 ? durationMs + "ms" : "full") + ")";
+                    + ", " + (loopUntilBoot ? "loop-until-boot"
+                            : (durationMs > 0 ? durationMs + "ms" : "full")) + ")";
         }
     }
 
@@ -73,6 +80,7 @@ final class PlaylistPlan {
                 String start = fields[1].trim().toLowerCase(java.util.Locale.US);
                 int delay = parseInt(fields[2], 0);
                 int duration = parseInt(fields[3], 0);
+                boolean loopUntilBoot = fields.length >= 5 && "1".equals(fields[4].trim());
                 if (source.length() == 0 || source.indexOf("..") >= 0) {
                     Log.w("playlist: ignoring unsafe source: " + source);
                     continue;
@@ -87,7 +95,7 @@ final class PlaylistPlan {
                 if (duration < 0) {
                     duration = 0;
                 }
-                items.add(new Item(source, start.equals("boot"), delay, duration));
+                items.add(new Item(source, start.equals("boot"), delay, duration, loopUntilBoot));
             }
         } catch (Throwable t) {
             Log.e("playlist: cannot read " + file.getPath(), t);

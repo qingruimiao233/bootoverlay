@@ -29,6 +29,7 @@
     patchText: [],
     dirs: [],
     zips: [],
+    mediaZips: [],
     playlist: [],
     previewSource: { kind: 'image', index: 0 },
     logPath: '',
@@ -273,7 +274,6 @@
     renderPlaylist();
     renderPreviewSourceHint();
     applyVisibility();
-    updateBackgroundColor();
     layoutStage();
   }
 
@@ -1113,8 +1113,9 @@
     try {
       var result = await runWebui('media-info', []);
       var text = (result.stdout || '').trim();
-      var data = text ? JSON.parse(text) : { dirs: [] };
+      var data = text ? JSON.parse(text) : { dirs: [], zips: [] };
       state.mediaInfo = data.dirs || [];
+      state.mediaZips = data.zips || [];
       renderMediaList(state.mediaInfo);
     } catch (error) {
       renderMediaList([]);
@@ -1133,13 +1134,18 @@
     var list = document.getElementById('mediaList');
     list.innerHTML = '';
     var summary = document.getElementById('mediaSummary');
-    if (!dirs.length) {
+    var zips = state.mediaZips || [];
+    if (!dirs.length && !zips.length) {
       summary.textContent = t('content.mediaNone');
       return;
     }
-    summary.textContent = dirs.map(function (dir) {
+    var parts = dirs.map(function (dir) {
       return dir.name + '（' + t('content.mediaFrames', { count: dir.frames }) + '）';
-    }).join('，');
+    });
+    zips.forEach(function (zip) {
+      parts.push(zip.name + '（' + formatBytes(zip.bytes) + '）');
+    });
+    summary.textContent = parts.join('，');
     dirs.forEach(function (dir) {
       var item = document.createElement('div');
       item.className = 'media-item';
@@ -1186,6 +1192,54 @@
       item.appendChild(actions);
       list.appendChild(item);
     });
+
+    zips.forEach(function (zip) {
+      var item = document.createElement('div');
+      item.className = 'media-item';
+
+      var main = document.createElement('div');
+      main.className = 'media-item-main';
+      var name = document.createElement('div');
+      name.className = 'media-name';
+      name.textContent = zip.name;
+      var meta = document.createElement('div');
+      meta.className = 'media-meta';
+      meta.textContent = t('content.mediaZips') + ' · ' + formatBytes(zip.bytes);
+      main.appendChild(name);
+      main.appendChild(meta);
+
+      var actions = document.createElement('div');
+      actions.className = 'media-actions';
+      var use = document.createElement('button');
+      use.className = 'button ghost';
+      use.textContent = t('content.imagePick');
+      use.addEventListener('click', async function () {
+        var ok = await saveKey('image.dir', 'media/' + zip.name);
+        if (ok) {
+          document.getElementById('imageDirHint').textContent = 'media/' + zip.name;
+          renderAll();
+          loadPreview(true);
+        }
+      });
+      var remove = document.createElement('button');
+      remove.className = 'button ghost danger-text';
+      remove.textContent = t('common.delete');
+      remove.addEventListener('click', function () {
+        openConfirm(t('content.mediaDeleteConfirmTitle'),
+          t('content.mediaDeleteZipConfirm', {
+            name: zip.name,
+            bytes: formatBytes(zip.bytes)
+          }),
+          function () {
+            deleteDir(zip.name);
+          });
+      });
+      actions.appendChild(use);
+      actions.appendChild(remove);
+      item.appendChild(main);
+      item.appendChild(actions);
+      list.appendChild(item);
+    });
   }
 
   async function deleteDir(name) {
@@ -1197,7 +1251,8 @@
       }
       toast(t('common.deleting'));
       if (cfg('image.dir') === 'media/' + name) {
-        await saveKey('image.dir', state.dirs[0] || '');
+        var fallback = (state.dirs || [])[0] || (state.zips || [])[0] || '';
+        await saveKey('image.dir', fallback);
       }
       await refreshMedia();
       await refresh();
@@ -1363,22 +1418,26 @@
       source: parts[0].trim(),
       start: parts[1].trim() === 'after' ? 'after' : 'boot',
       delay: Math.max(0, Number(parts[2]) || 0),
-      duration: Math.max(0, Number(parts[3]) || 0)
+      duration: Math.max(0, Number(parts[3]) || 0),
+      loopUntilBoot: parts.length >= 5 && parts[4].trim() === '1'
     };
   }
 
   function playlistLine(item) {
     return item.source + '|' + (item.start === 'after' ? 'after' : 'boot') + '|'
-      + Math.round(item.delay || 0) + '|' + Math.round(item.duration || 0);
+      + Math.round(item.delay || 0) + '|' + Math.round(item.duration || 0)
+      + '|' + (item.loopUntilBoot ? '1' : '0');
   }
 
   function playlistTimingText(item) {
     var start = item.start === 'after'
       ? t('content.playlistItemAfter', { ms: item.delay || 0 })
       : t('content.playlistItemBoot');
-    var duration = item.duration > 0
-      ? t('content.playlistItemDuration', { ms: item.duration })
-      : t('content.playlistItemFull');
+    var duration = item.loopUntilBoot
+      ? t('content.playlistLoopSummary')
+      : (item.duration > 0
+        ? t('content.playlistItemDuration', { ms: item.duration })
+        : t('content.playlistItemFull'));
     return start + ' · ' + duration;
   }
 
@@ -1640,6 +1699,19 @@
     });
     paintMode();
 
+    var loopRow = playlistSheetRow(t('content.playlistLoopLabel'),
+      t('content.playlistLoopHint'));
+    var loopSwitch = document.createElement('label');
+    loopSwitch.className = 'switch';
+    var loopInput = document.createElement('input');
+    loopInput.type = 'checkbox';
+    loopInput.checked = !!item.loopUntilBoot;
+    var loopKnob = document.createElement('span');
+    loopSwitch.appendChild(loopInput);
+    loopSwitch.appendChild(loopKnob);
+    loopRow.appendChild(loopSwitch);
+    body.appendChild(loopRow);
+
     var save = document.createElement('button');
     save.className = 'button';
     save.textContent = t('content.playlistSave');
@@ -1647,6 +1719,7 @@
       item.start = mode;
       item.delay = Math.max(0, Math.min(600000, Number(delayInput.value) || 0));
       item.duration = Math.max(0, Math.min(600000, Number(durationInput.value) || 0));
+      item.loopUntilBoot = loopInput.checked;
       closeSheet();
       renderPlaylist();
       savePlaylist();
@@ -1800,55 +1873,6 @@
   }
 
   // ------------------------------------------------------------------ color
-
-  function parseColor(raw) {
-    var value = String(raw || '').trim();
-    var result = { a: 0, r: 0, g: 0, b: 0 };
-    if (/^#[0-9a-fA-F]{8}$/.test(value)) {
-      result.a = parseInt(value.slice(1, 3), 16);
-      result.r = parseInt(value.slice(3, 5), 16);
-      result.g = parseInt(value.slice(5, 7), 16);
-      result.b = parseInt(value.slice(7, 9), 16);
-    } else if (/^#[0-9a-fA-F]{6}$/.test(value)) {
-      result.a = 255;
-      result.r = parseInt(value.slice(1, 3), 16);
-      result.g = parseInt(value.slice(3, 5), 16);
-      result.b = parseInt(value.slice(5, 7), 16);
-    }
-    return result;
-  }
-
-  function toHex2(number) {
-    var text = Math.max(0, Math.min(255, number)).toString(16).toUpperCase();
-    return text.length < 2 ? '0' + text : text;
-  }
-
-  function composeColor() {
-    // parseColor treats 8 hex digits as #AARRGGBB, so the 6 digit value must be parsed on its
-    // own: appending 'FF' used to turn #000000 into #000000FF (alpha 0, blue) - the colour
-    // picker did nothing.
-    var color = parseColor(document.getElementById('bgColor').value);
-    var alpha = Number(document.getElementById('bgAlpha').value);
-    if (!Number.isFinite(alpha)) {
-      alpha = 0;
-    }
-    return '#' + toHex2(alpha) + toHex2(color.r) + toHex2(color.g) + toHex2(color.b);
-  }
-
-  function updateBackgroundColor() {
-    var parsed = parseColor(cfg('background_color', '#00000000'));
-    document.getElementById('bgColor').value =
-      '#' + toHex2(parsed.r) + toHex2(parsed.g) + toHex2(parsed.b);
-    document.getElementById('bgAlpha').value = String(parsed.a);
-  }
-
-  async function saveBackgroundColor() {
-    var value = composeColor();
-    var ok = await saveKey('background_color', value, { silent: true });
-    if (ok) {
-      toast(t('common.saveOk'));
-    }
-  }
 
   // ------------------------------------------------------------------- init
 
@@ -2209,12 +2233,6 @@
             'stage bg-' + preview.background + (preview.frames.length ? ' has-frame' : '');
         });
       });
-    document.getElementById('bgColor').addEventListener('change', saveBackgroundColor);
-    document.getElementById('bgAlpha').addEventListener('change', saveBackgroundColor);
-    document.getElementById('bgTransparent').addEventListener('click', function () {
-      document.getElementById('bgAlpha').value = '0';
-      saveBackgroundColor();
-    });
     document.getElementById('sheetCancel').addEventListener('click', closeSheet);
     document.getElementById('sheetBackdrop').addEventListener('click', closeSheet);
     document.getElementById('themeButton').addEventListener('click', function () {
@@ -2236,7 +2254,6 @@
         button.classList.toggle('active', button.getAttribute('data-value') === preview.background);
       });
     document.getElementById('stage').className = 'stage bg-' + preview.background;
-    updateBackgroundColor();
     refresh();
   }
 

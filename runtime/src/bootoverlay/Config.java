@@ -36,6 +36,8 @@ public final class Config {
             "image.offset_y",
             "image.alpha",
             "image.brightness",
+            // legacy: accepted so old config files do not log a warning, no longer rendered
+            "background_color",
             "image.decode_threads",
             "image.rgb565",
             "playlist.enabled",

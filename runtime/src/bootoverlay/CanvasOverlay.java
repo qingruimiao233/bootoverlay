@@ -35,8 +35,6 @@ public final class CanvasOverlay implements Runnable {
     private final int alpha;
     private final boolean loop;
     private final boolean hardwareCanvas;
-    /** Optional solid ARGB background painted under every frame (alpha 0 = transparent). */
-    private final int background;
     /** 0..200 percent; 100 keeps the source colours. */
     private final int brightness;
     /** Worker threads used to decode frames ahead of the render loop. */
@@ -49,6 +47,8 @@ public final class CanvasOverlay implements Runnable {
 
     private volatile boolean running;
     private volatile boolean finished;
+    /** When set, a looping source stops after the loop that is currently playing. */
+    private volatile boolean stopAtLoopEnd;
     private volatile String status = STATUS_STARTING;
     private volatile long drawnFrames;
     private volatile long averageDecodeMs;
@@ -56,7 +56,7 @@ public final class CanvasOverlay implements Runnable {
 
     public CanvasOverlay(SurfaceLayer layer, FrameSource source, int screenWidth, int screenHeight,
                          String fit, int scalePercent, int offsetX, int offsetY, int alpha,
-                         boolean loop, boolean hardwareCanvas, int background, int brightness,
+                         boolean loop, boolean hardwareCanvas, int brightness,
                          int decodeThreads) {
         this.layer = layer;
         this.source = source;
@@ -69,7 +69,6 @@ public final class CanvasOverlay implements Runnable {
         this.alpha = Math.max(0, Math.min(255, alpha));
         this.loop = loop;
         this.hardwareCanvas = hardwareCanvas;
-        this.background = background;
         this.brightness = brightness;
         this.decodeThreads = decodeThreads <= 0 ? defaultDecodeThreads() : decodeThreads;
         this.paint.setAlpha(this.alpha);
@@ -99,6 +98,15 @@ public final class CanvasOverlay implements Runnable {
     public void start() {
         running = true;
         thread.start();
+    }
+
+    /**
+     * Asks a looping source to finish the loop that is currently playing and then stop.
+     * Used by the playlist when the phone reaches the system: the next animation should start
+     * at a loop boundary, like the stock boot animation's "p 0" parts.
+     */
+    public void requestStopAtLoopEnd() {
+        stopAtLoopEnd = true;
     }
 
     public void stop() {
@@ -181,6 +189,16 @@ public final class CanvasOverlay implements Runnable {
                 }
                 continue;
             }
+            // A loop boundary is a frame whose sequence is a multiple of frameCount. When the
+            // playlist asked to hand over at the end of the current loop, stop before drawing
+            // the first frame of the next loop.
+            if (loop && stopAtLoopEnd && frame.sequence > 0
+                    && frame.sequence % frameCount == 0) {
+                decoder.release(frame.bitmap);
+                finished = true;
+                status = STATUS_FINISHED;
+                break;
+            }
             if (frame.bitmap == null) {
                 consecutiveFailures++;
                 if (consecutiveFailures >= FAILURE_LIMIT) {
@@ -241,9 +259,6 @@ public final class CanvasOverlay implements Runnable {
             // Clear to fully transparent first: every frame is composited from scratch so PNG
             // alpha keeps working and no stale pixels survive a frame size change.
             canvas.drawColor(0, PorterDuff.Mode.CLEAR);
-            if ((background >>> 24) != 0) {
-                canvas.drawColor(background);
-            }
             Geometry.fit(bitmap.getWidth(), bitmap.getHeight(), screenWidth, screenHeight, fit,
                     scalePercent, offsetX, offsetY, fitRect);
             destination.set(fitRect[0], fitRect[1], fitRect[2], fitRect[3]);

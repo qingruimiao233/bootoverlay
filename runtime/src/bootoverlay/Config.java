@@ -51,7 +51,6 @@ public final class Config {
             "bootanim_watchdog_ms",
             "after_boot_ms",
             "after_boot_frames",
-            "background_color",
             "wait_for_bootanim",
             "bootanim_wait_timeout_ms",
             "surfaceflinger_timeout_ms",

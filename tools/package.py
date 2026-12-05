@@ -33,9 +33,13 @@ EXECUTABLE_FILES = {
     "files/preview",
     "files/bootanim-patch",
     "files/webui",
+    "files/convert-webp",
 }
 EXECUTABLE_PREFIXES = ("files/bin/",)
 ABIS = ("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+# Files that must be LF only: shell scripts break on the device when they contain CR.
+TEXT_EXTENSIONS = (".sh", ".conf", ".prop", ".html", ".js", ".css", ".json",
+                   ".md", ".txt", ".java")
 REQUIRED_FILES = [
     "module.prop",
     "customize.sh",
@@ -46,9 +50,14 @@ REQUIRED_FILES = [
     "files/preview",
     "files/bootanim-patch",
     "files/webui",
+    "files/convert-webp",
     "files/runtime/overlay.jar",
     "webroot/index.html",
+    "webroot/assets/app.js",
+    "webroot/assets/strings.js",
+    "webroot/assets/style.css",
     "config/overlay.conf",
+    "config/playlist.conf",
     "media/README.txt",
 ]
 SKIP_NAMES = {".DS_Store", "Thumbs.db", "desktop.ini", "__pycache__"}
@@ -106,7 +115,10 @@ def write_zip(stage, output):
             info.external_attr = (stat.S_IFREG | mode) << 16
             info.compress_type = zipfile.ZIP_DEFLATED
             with open(full, "rb") as handle:
-                archive.writestr(info, handle.read())
+                data = handle.read()
+            if relative.endswith(TEXT_EXTENSIONS) and b"\r" in data:
+                raise SystemExit("error: CRLF line endings in text entry: %s" % relative)
+            archive.writestr(info, data)
     return entries
 
 

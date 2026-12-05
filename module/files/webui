@@ -543,9 +543,22 @@ cmd_preview_frames() {
         *.zip|*.ZIP) ;;
         *) echo "only directories and bootanimation zips can be previewed" >&2; exit 12 ;;
     esac
+    # This runs as root: refuse entries that could escape $out (zip slip) and cap the count so
+    # a crafted zip cannot fill the module partition.
+    listing=$(unzip -l "$src" 2>/dev/null) || { echo "cannot list the zip" >&2; exit 14; }
+    names=$(printf '%s\n' "$listing" | awk 'NR > 3 {
+        name = ""
+        for (i = 4; i <= NF; i++) name = name (i > 4 ? " " : "") $i
+        if (name != "") print name
+    }')
+    unsafe=$(printf '%s\n' "$names" | grep -E '(^/|(^|/)\.\.(/|$))' | head -n 1)
+    [ -z "$unsafe" ] || { echo "zip contains unsafe paths, refusing to preview" >&2; exit 16; }
+    entries=$(printf '%s\n' "$names" | grep -c .)
+    [ -z "$entries" ] && entries=0
+    [ "$entries" -le 20000 ] || { echo "zip has too many entries, refusing to preview" >&2; exit 16; }
     unzip -q -o "$src" -d "$out" 2>/dev/null || { echo "cannot unpack the zip" >&2; exit 14; }
     desc=""
-    for candidate in "$out/desc.txt" "$out/DESC.txt" "$out/Desc.txt"; do
+    for candidate in "$out/desc.txt" "$out/DESC.txt" "$out/Desc.txt" "$out"/*/desc.txt "$out"/*/DESC.txt; do
         if [ -f "$candidate" ]; then desc="$candidate"; break; fi
     done
     [ -n "$desc" ] || { echo "the zip has no desc.txt" >&2; exit 15; }
@@ -559,9 +572,14 @@ cmd_preview_frames() {
             [ -d "$out/$folder" ] || continue
             files=$(ls "$out/$folder" 2>/dev/null | awk 'BEGIN { printf "["; f = 1 }
                 /\.(png|PNG|jpg|JPG|jpeg|JPEG|webp|WEBP)$/ {
+                    name = $0
+                    gsub(/\\/, "\\\\", name)
+                    gsub(/"/, "\\\"", name)
+                    gsub(/\t/, " ", name)
+                    gsub(/\r/, "", name)
                     if (!f) printf ","
                     f = 0
-                    printf "\"%s\"", $0
+                    printf "\"%s\"", name
                 }
                 END { printf "]" }')
             [ "$files" = "[]" ] && continue
@@ -569,7 +587,7 @@ cmd_preview_frames() {
             case "$pause" in ''|*[!0-9]*) pause=0 ;; esac
             if [ "$first" = "1" ]; then first=0; else printf ','; fi
             printf '{"folder":"%s","count":%s,"pause":%s,"files":%s}' \
-                "$folder" "$count" "$pause" "$files"
+                "$(json_escape "$folder")" "$count" "$pause" "$files"
         done
     printf ']}\n'
 }

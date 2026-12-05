@@ -1346,8 +1346,12 @@
     return btoa(binary);
   }
 
-  /** 36 KiB is a multiple of 3, so every chunk decodes on its own (no '=' in the middle). */
-  var UPLOAD_SLICE = 88 * 1024;
+  /**
+   * Must be a multiple of 3 so every chunk is self-contained (no '=' padding in the middle of
+   * the concatenated base64 stream). 87 KiB = 89088 bytes = 3 x 29696, encoded to 118784 chars,
+   * still below the ~128 KiB limit for one command argument.
+   */
+  var UPLOAD_SLICE = 87 * 1024;
 
   /**
    * Streams one file through the command bridge in small slices. The old code built the whole

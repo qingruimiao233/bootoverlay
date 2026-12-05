@@ -52,6 +52,21 @@ if [ "$OLD_MODULE" != "$MODPATH" ] && [ -f "$OLD_MODULE/config/overlay.conf" ]; 
     if [ -d "$OLD_MODULE/media" ]; then
         cp -rf "$OLD_MODULE/media/." "$MODPATH/media/" 2>/dev/null
     fi
+    # Playlist and any extra config files the user created survive the update too; the ZIP
+    # ships a default playlist.conf that would otherwise reset the user's playlist.
+    if [ -d "$OLD_MODULE/config" ]; then
+        for cfg in "$OLD_MODULE"/config/*.conf; do
+            [ -f "$cfg" ] || continue
+            cp -f "$cfg" "$MODPATH/config/" 2>/dev/null
+        done
+    fi
+    # The boot animation patch remembers its baseline in run/. Without these files the next
+    # --force patch would treat the already patched zip as the original desc.txt.
+    mkdir -p "$MODPATH/run" 2>/dev/null
+    for state in "$OLD_MODULE/run/bootanim-patch.state" "$OLD_MODULE/run/bootanim-patch.orig-desc"; do
+        [ -f "$state" ] || continue
+        cp -f "$state" "$MODPATH/run/" 2>/dev/null
+    done
 fi
 
 # ---------------------------------------------------------------- screen size

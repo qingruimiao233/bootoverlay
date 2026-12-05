@@ -44,7 +44,10 @@ if [ -r "$PIDFILE" ]; then
     case "$old_pid" in
         ''|*[!0-9]*) ;;
         *)
-            if [ -r "/proc/$old_pid/cmdline" ]; then
+            # Only kill a process that really is our runtime: a recycled PID must not take
+            # down something unrelated.
+            if [ -r "/proc/$old_pid/cmdline" ] \
+                    && tr '\0' ' ' < "/proc/$old_pid/cmdline" 2>/dev/null | grep -q bootoverlay; then
                 kill -9 "$old_pid" 2>/dev/null
             fi
             ;;

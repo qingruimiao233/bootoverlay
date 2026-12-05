@@ -31,6 +31,26 @@ jobs:
           echo "ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-unset}"
           echo "ANDROID_NDK_ROOT=${ANDROID_NDK_ROOT:-unset}"
 
+      - name: Check the shell and JavaScript syntax
+        run: |
+          bash -n module/files/launcher
+          bash -n module/files/preview
+          bash -n module/files/webui
+          bash -n module/files/bootanim-patch
+          bash -n module/files/convert-webp
+          bash -n module/customize.sh
+          bash -n module/post-fs-data.sh
+          bash -n module/service.sh
+          bash -n module/uninstall.sh
+          # Informational: shellcheck is a lint aid, its findings must not block the build.
+          shellcheck -S warning module/files/launcher module/files/preview module/files/webui \
+            module/files/bootanim-patch module/files/convert-webp module/customize.sh \
+            module/post-fs-data.sh module/service.sh module/uninstall.sh \
+            tools/build.sh tools/tests/launcher-harness.sh tools/tests/customize-harness.sh \
+            || true
+          node --check module/webroot/assets/app.js
+          node --check module/webroot/assets/strings.js
+
       - name: Check the module scripts
         run: bash tools/tests/launcher-harness.sh .
 

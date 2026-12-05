@@ -50,7 +50,11 @@ if [ "$OLD_MODULE" != "$MODPATH" ] && [ -f "$OLD_MODULE/config/overlay.conf" ]; 
     ui_print "- 检测到旧版本，保留原有配置与媒体文件"
     cp -f "$OLD_MODULE/config/overlay.conf" "$MODPATH/config/overlay.conf" 2>/dev/null
     if [ -d "$OLD_MODULE/media" ]; then
-        cp -rf "$OLD_MODULE/media/." "$MODPATH/media/" 2>/dev/null
+        # Hard links are instant on the same /data/adb filesystem; fall back to a real copy
+        # when the two module directories live on different mounts.
+        if ! cp -a -l "$OLD_MODULE/media/." "$MODPATH/media/" 2>/dev/null; then
+            cp -rf "$OLD_MODULE/media/." "$MODPATH/media/" 2>/dev/null
+        fi
     fi
     # Playlist and any extra config files the user created survive the update too; the ZIP
     # ships a default playlist.conf that would otherwise reset the user's playlist.
@@ -92,7 +96,15 @@ fi
 
 # ---------------------------------------------------------------- permissions
 ui_print "- 设置文件权限"
-set_perm_recursive "$MODPATH" 0 0 0755 0644
+# Only the module's own files. media/ holds the user's animations (often thousands of frames and
+# hundreds of MB); walking it with the manager's set_perm_recursive (chown+chmod+chcon per file)
+# made this step take minutes - measured ~115 s for 2000 files. The runtime reads media/ as root,
+# so their mode does not matter.
+find "$MODPATH" -path "$MODPATH/media" -prune -o -type d -exec chmod 0755 {} + 2>/dev/null
+find "$MODPATH" -path "$MODPATH/media" -prune -o -type d -exec chown 0:0 {} + 2>/dev/null
+find "$MODPATH" -path "$MODPATH/media" -prune -o -type f -exec chmod 0644 {} + 2>/dev/null
+find "$MODPATH" -path "$MODPATH/media" -prune -o -type f -exec chown 0:0 {} + 2>/dev/null
+[ -d "$MODPATH/media" ] && set_perm "$MODPATH/media" 0 0 0755
 set_perm "$MODPATH/post-fs-data.sh" 0 0 0755
 set_perm "$MODPATH/service.sh" 0 0 0755
 set_perm "$MODPATH/uninstall.sh" 0 0 0755

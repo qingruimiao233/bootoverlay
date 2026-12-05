@@ -24,12 +24,17 @@
 ## 环境
 
 - Android 8.0 及以上
-- （真机实测 Android 16 / HyperOS，1220×2712，设备代号peridot）
+- 现已测试设备
+```
+Android 16 / HyperOS 3，1220x2712，设备代号peridot / 红米turbo3
+Android 16 / lineage 23，720x1280，设备代号G8441 / 索尼 Xperia XZ1 Compact
+Android 15 / OriginOS 5，2640x1216，设备代号V2419A / vivo X200 Pro mini
+```
 - 已安装 Magisk / KernelSU / APatch 之一
 
 ## 安装
 
-1. 下载 `release/BootOverlay-v1.0.0.zip`
+1. 在下载[release](https://github.com/qingruimiao233/bootoverlay/releases)模块
 2. 在模块管理器里刷入，重启手机
 3. 默认会播放模块自带的 60 帧示例动画（`media/sample`）
 4. 可以用 WebUI 换成自己的动画序列
@@ -45,6 +50,9 @@
 | 预览 | 按真实屏幕比例显示效果，可拖动改位置、数字调缩放/透明度/亮度，三种模拟背景              |
 | 时序 | 等待开机动画/超时、`after_boot` 四种模式、继续时长/帧数、停留、最长显示、硬件画布、底色 |
 | 高级 | 模块总开关、详细日志、分辨率、导出日志、属性说明、关于                         |
+
+## WebUI截图
+
 
 ### 预览
 

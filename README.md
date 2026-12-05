@@ -52,7 +52,12 @@ Android 15 / OriginOS 5，2640x1216，设备代号V2419A / vivo X200 Pro mini
 | 高级 | 模块总开关、详细日志、分辨率、导出日志、属性说明、关于                         |
 
 ## WebUI截图
-
+<img src="素材/截图/状态.jpg" width="100">
+<img src="素材/截图/内容.jpg" width="50">
+<img src="素材/截图/播放序列编辑菜单.jpg" width="100">
+<img src="素材/截图/预览.jpg" width="50">
+<img src="素材/截图/时序.jpg" width="100">
+<img src="素材/截图/高级.jpg" width="40">
 
 ### 预览
 

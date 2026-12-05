@@ -21,6 +21,25 @@ overlay_pid() {
     bo_overlay_pid "$PIDFILE" 2>/dev/null
 }
 
+# Starts the WebUI cache warmer in the background. warm-cache itself waits for
+# sys.boot_completed and for the runtime to exit, so it is safe to start it here even while the
+# overlay is still playing.
+start_warmer() {
+    warmer_abi=arm64-v8a
+    if [ -r "$LIB" ]; then
+        warmer_abi=$(bo_abi)
+        [ -n "$warmer_abi" ] || warmer_abi=arm64-v8a
+    fi
+    warmer_daemon="$MODDIR/files/bin/daemonize.$warmer_abi"
+    if [ -x "$warmer_daemon" ]; then
+        "$warmer_daemon" "$LOG" /system/bin/sh "$MODDIR/files/warm-cache" "$MODDIR" 2>/dev/null
+    else
+        ( /system/bin/sh "$MODDIR/files/warm-cache" "$MODDIR" >/dev/null 2>&1 & )
+    fi
+}
+
+start_warmer
+
 pid=$(overlay_pid)
 boot_completed=$(/system/bin/getprop sys.boot_completed 2>/dev/null)
 bootanim=$(/system/bin/getprop init.svc.bootanim 2>/dev/null)
@@ -31,6 +50,7 @@ if [ -n "$pid" ]; then
 fi
 
 log "no overlay process at the service stage, bootanim=$bootanim boot_completed=$boot_completed"
+
 
 if [ "$boot_completed" != "1" ] && [ "$bootanim" = "running" ]; then
     log "retrying the launch from the service stage"

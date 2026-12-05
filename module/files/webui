@@ -53,13 +53,14 @@ LAST_RUN="$RUN/last-run"
 PATCH_CACHE="$RUN/patch-status.cache"
 PATCH_KEY="$RUN/patch-status.key"
 SNAP="$RUN/json.cache"
+MEDIA_INFO_CACHE="$RUN/media-info.cache"
 PLAYLIST="$MODDIR/config/playlist.conf"
 
 # Any write below config/, media/ or run/ can change the snapshot. Deleting it is cheaper and
 # more reliable than comparing mtimes of every sub directory (a new file inside media/<dir>
 # does not touch media/ itself).
 drop_snapshot() {
-    rm -f "$SNAP" 2>/dev/null
+    rm -f "$SNAP" "$MEDIA_INFO_CACHE" 2>/dev/null
 }
 
 # ---------------------------------------------------------------- helpers
@@ -465,7 +466,30 @@ cmd_set() {
     echo "ok"
 }
 
+# True when the cached media list is still fresh: no directory below media/ changed since it
+# was written.
+media_info_cache_valid() {
+    [ -s "$MEDIA_INFO_CACHE" ] || return 1
+    [ "$MEDIA" -nt "$MEDIA_INFO_CACHE" ] && return 1
+    for path in "$MEDIA"/*/; do
+        [ -d "$path" ] || continue
+        [ "$path" -nt "$MEDIA_INFO_CACHE" ] && return 1
+    done
+    for path in "$MEDIA"/*.zip "$MEDIA"/*/*.zip; do
+        [ -f "$path" ] || continue
+        [ "$path" -nt "$MEDIA_INFO_CACHE" ] && return 1
+    done
+    return 0
+}
+
 cmd_media_info() {
+    if media_info_cache_valid; then
+        cat "$MEDIA_INFO_CACHE" 2>/dev/null
+        return
+    fi
+    mkdir -p "$RUN" 2>/dev/null
+    tmp="$RUN/media-info.cache.tmp"
+    {
     printf '{"dirs":['
     first=1
     for path in "$MEDIA"/*/; do
@@ -494,6 +518,14 @@ cmd_media_info() {
         printf '{"name":"%s","bytes":%s}' "$name" "${bytes:-0}"
     done
     printf ']}\n'
+    } > "$tmp" 2>/dev/null
+    mv -f "$tmp" "$MEDIA_INFO_CACHE" 2>/dev/null
+    if [ -s "$MEDIA_INFO_CACHE" ]; then
+        cat "$MEDIA_INFO_CACHE"
+    else
+        rm -f "$tmp"
+        echo '{"dirs":[],"zips":[]}'
+    fi
 }
 
 cmd_preview_frame() {

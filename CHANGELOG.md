@@ -1,5 +1,16 @@
 # 更新日志
 
+## v1.3.8
+
+- **开机后第一次打开 WebUI 不再等**：`json` 快照重建约 1 秒、`media-info` 扫描 2000+ 帧约 1 秒，
+  原来都发生在第一次页面加载时。现在：
+  - `media-info` 增加缓存 `run/media-info.cache`，任何写操作（上传/删除/新建/导入/转换）都会作废；
+  - 新增 `files/warm-cache`，在系统启动完成（`sys.boot_completed=1`）后通过 `daemonize` 在后台
+    预建 `json.cache` 和 `media-info.cache`，`service.sh` 负责启动它，不阻塞开机。
+- 实测：清空缓存后运行一次 warm-cache，首次 `json` / `media-info` 都直接读缓存（0 秒级）。
+
+---
+
 ## v1.3.7
 
 - **WebUI 后端收尾**：所有写操作（set / media-mkdir / media-delete / 上传 / 从设备导入 /

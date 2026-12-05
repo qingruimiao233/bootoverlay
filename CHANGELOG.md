@@ -1,5 +1,19 @@
 # 更新日志
 
+## v1.3.7
+
+- **WebUI 后端收尾**：所有写操作（set / media-mkdir / media-delete / 上传 / 从设备导入 /
+  开始转换）完成后统一作废快照缓存，不再依赖 `media/` 目录的 mtime 启发式判断；media 的目录名、
+  zip 文件名在拼 JSON 前统一转义；删掉前端已不再调用的 `playlist-get` 命令和 `videos:[]` 残留。
+- **Shell 公共库 `files/lib/common.sh`**：ABI 探测、app_process 选择与环境变量、PID 归属校验
+  统一到一处。已迁移 `convert-webp`、`bootanim-patch`、`preview`、`webui`、`service.sh`、
+  `uninstall.sh`、`customize.sh`；顺便修正了 `bootanim-patch`/`customize.sh` 的
+  `LD_LIBRARY_PATH` 少了 `/vendor/$LIBDIR/egl` 的不一致。
+- `launcher` 暂不迁移：它在开机关键路径上，且主机测试靠替换绝对路径打桩，等有真机回归手段再动。
+- 前端清理：删除未使用的 `PREVIEW_MAX_FPS` 和一处 `|| false`。
+
+---
+
 ## v1.3.6
 
 - **安装提速（设置文件权限不再久等）**：以前 `set_perm_recursive "$MODPATH"` 会把 media/ 里用户的

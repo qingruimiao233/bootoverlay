@@ -51,6 +51,7 @@ REQUIRED_FILES = [
     "files/bootanim-patch",
     "files/webui",
     "files/convert-webp",
+    "files/lib/common.sh",
     "files/runtime/overlay.jar",
     "webroot/index.html",
     "webroot/assets/app.js",

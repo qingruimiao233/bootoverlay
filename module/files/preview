@@ -38,6 +38,10 @@ esac
 [ -r "$RUNTIME" ] || { echo "runtime missing: $RUNTIME" >&2; exit 1; }
 [ -r "$CONFIG" ] || { echo "config missing: $CONFIG" >&2; exit 1; }
 
+LIB="$MODDIR/files/lib/common.sh"
+[ -r "$LIB" ] || { echo "module files are incomplete: $LIB is missing" >&2; exit 1; }
+. "$LIB"
+
 # Stop a previous preview run, if any.
 if [ -r "$PIDFILE" ]; then
     old_pid=$(cat "$PIDFILE" 2>/dev/null)
@@ -46,8 +50,7 @@ if [ -r "$PIDFILE" ]; then
         *)
             # Only kill a process that really is our runtime: a recycled PID must not take
             # down something unrelated.
-            if [ -r "/proc/$old_pid/cmdline" ] \
-                    && tr '\0' ' ' < "/proc/$old_pid/cmdline" 2>/dev/null | grep -q bootoverlay; then
+            if bo_pid_is_overlay "$old_pid"; then
                 kill -9 "$old_pid" 2>/dev/null
             fi
             ;;
@@ -64,17 +67,7 @@ cp -f "$CONFIG" "$TMPCONF" 2>/dev/null || exit 1
     echo "max_duration_ms=$((PREVIEW_MS + 5000))"
 } >> "$TMPCONF"
 
-abilist=$(/system/bin/getprop ro.product.cpu.abilist 2>/dev/null)
-[ -n "$abilist" ] || abilist=$(/system/bin/getprop ro.product.cpu.abi 2>/dev/null)
-abi=${abilist%%,*}
-if [ -x /system/bin/app_process64 ] && { [ "$abi" = "arm64-v8a" ] || [ "$abi" = "x86_64" ]; }; then
-    APP=/system/bin/app_process64
-    LIBDIR=lib64
-else
-    APP=/system/bin/app_process32
-    [ -x "$APP" ] || APP=/system/bin/app_process
-    LIBDIR=lib
-fi
+bo_runtime_env "$RUNTIME"
 
 DISPLAY_ID=$(/system/bin/dumpsys SurfaceFlinger --display-id 2>/dev/null \
     | head -n 1 | cut -d' ' -f2)
@@ -85,14 +78,7 @@ esac
 printf '%s' "$$" > "$PIDFILE" 2>/dev/null
 log "playing the overlay for ${PREVIEW_MS}ms (log: $LOG)"
 
-LD_LIBRARY_PATH="/system/$LIBDIR:/system/$LIBDIR/hw:/vendor/$LIBDIR:/vendor/$LIBDIR/egl:/vendor/$LIBDIR/hw"
-export LD_LIBRARY_PATH
-export ANDROID_ROOT=/system
-export ANDROID_DATA=/data
-export CLASSPATH="$RUNTIME"
-export NO_ADDR_COMPAT_LAYOUT_FIXUP=1
-
-exec "$APP" /system/bin --nice-name=bootoverlay.preview bootoverlay.Main \
+exec "$BO_APP" /system/bin --nice-name=bootoverlay.preview bootoverlay.Main \
     --module "$MODDIR" \
     --config "$TMPCONF" \
     --log "$LOG" \

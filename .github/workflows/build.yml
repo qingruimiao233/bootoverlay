@@ -38,13 +38,15 @@ jobs:
           bash -n module/files/webui
           bash -n module/files/bootanim-patch
           bash -n module/files/convert-webp
+          bash -n module/files/lib/common.sh
           bash -n module/customize.sh
           bash -n module/post-fs-data.sh
           bash -n module/service.sh
           bash -n module/uninstall.sh
           # Informational: shellcheck is a lint aid, its findings must not block the build.
           shellcheck -S warning module/files/launcher module/files/preview module/files/webui \
-            module/files/bootanim-patch module/files/convert-webp module/customize.sh \
+            module/files/bootanim-patch module/files/convert-webp \
+            module/files/lib/common.sh module/customize.sh \
             module/post-fs-data.sh module/service.sh module/uninstall.sh \
             tools/build.sh tools/tests/launcher-harness.sh tools/tests/customize-harness.sh \
             || true

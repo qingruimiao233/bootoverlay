@@ -40,6 +40,7 @@ for abi in arm64-v8a armeabi-v7a x86_64 x86; do
         abort "! files/bin/daemonize.$abi 缺失，安装包不完整"
     fi
 done
+[ -s "$MODPATH/files/lib/common.sh" ] || abort "! files/lib/common.sh 缺失，安装包不完整"
 ui_print "  - 运行时与守护进程完整"
 
 # ---------------------------------------------------------------- upgrade in place
@@ -123,21 +124,9 @@ set_perm "$MODPATH/files/runtime/overlay.jar" 0 0 0644
 # ---------------------------------------------------------------- optional boot animation patch
 if grep -q '^bootanim_patch=1' "$MODPATH/config/overlay.conf" 2>/dev/null; then
     ui_print "- 开机动画补丁已开启，重新生成补丁文件"
-    if [ -x /system/bin/app_process64 ]; then
-        APP=/system/bin/app_process64
-        LIBDIR=lib64
-    else
-        APP=/system/bin/app_process
-        [ -x "$APP" ] || APP=/system/bin/app_process32
-        LIBDIR=lib
-    fi
-    LD_LIBRARY_PATH="/system/$LIBDIR:/system/$LIBDIR/hw:/vendor/$LIBDIR"
-    CLASSPATH="$MODPATH/files/runtime/overlay.jar"
-    ANDROID_ROOT=/system
-    ANDROID_DATA=/data
-    NO_ADDR_COMPAT_LAYOUT_FIXUP=1
-    export LD_LIBRARY_PATH CLASSPATH ANDROID_ROOT ANDROID_DATA NO_ADDR_COMPAT_LAYOUT_FIXUP
-    "$APP" /system/bin bootoverlay.BootAnimPatcher \
+    . "$MODPATH/files/lib/common.sh"
+    bo_runtime_env "$MODPATH/files/runtime/overlay.jar"
+    "$BO_APP" /system/bin bootoverlay.BootAnimPatcher \
         --module "$MODPATH" --config "$MODPATH/config/overlay.conf" --force 2>&1 \
         | while IFS= read -r line; do ui_print "  $line"; done
 fi

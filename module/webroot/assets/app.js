@@ -15,7 +15,6 @@
   'use strict';
 
   var DEFAULT_MODULE_DIR = '/data/adb/modules/bootoverlay';
-  var PREVIEW_MAX_FPS = 12;
   var IMAGE_EXTENSIONS = /\.(png|jpe?g|webp)$/i;
 
   var S = window.BOOTOVERLAY_STRINGS || {};
@@ -922,7 +921,7 @@
   }
 
   async function showFrame(index) {
-    if (!preview.frames.length || false) {
+    if (!preview.frames.length) {
       return;
     }
     preview.index = ((index % preview.frames.length) + preview.frames.length) % preview.frames.length;

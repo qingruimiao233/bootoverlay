@@ -8,19 +8,12 @@
 
 MODDIR=/data/adb/modules/bootoverlay
 PIDFILE="$MODDIR/run/overlay.pid"
+LIB="$MODDIR/files/lib/common.sh"
+[ -r "$LIB" ] && . "$LIB"
 
 if [ -r "$PIDFILE" ]; then
-    pid=$(cat "$PIDFILE" 2>/dev/null)
-    case "$pid" in
-        ''|*[!0-9]*) ;;
-        *)
-            # Only kill the PID when it still belongs to the overlay: the file may be stale.
-            if [ -r "/proc/$pid/cmdline" ] \
-                    && tr '\000' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q "bootoverlay"; then
-                kill -9 "$pid" 2>/dev/null
-            fi
-            ;;
-    esac
+    pid=$(bo_overlay_pid "$PIDFILE" 2>/dev/null)
+    [ -n "$pid" ] && kill -9 "$pid" 2>/dev/null
 fi
 
 rm -rf "$MODDIR/run" 2>/dev/null

@@ -9,6 +9,8 @@
 MODDIR=/data/adb/modules/bootoverlay
 LOG=$MODDIR/log/bootoverlay.log
 PIDFILE="$MODDIR/run/overlay.pid"
+LIB="$MODDIR/files/lib/common.sh"
+[ -r "$LIB" ] && . "$LIB"
 
 log() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] service: $*" >> "$LOG"
@@ -16,21 +18,7 @@ log() {
 
 # Echoes the PID of a live overlay process, or nothing.
 overlay_pid() {
-    if [ ! -r "$PIDFILE" ]; then
-        return 1
-    fi
-    pid=$(cat "$PIDFILE" 2>/dev/null)
-    case "$pid" in
-        ''|*[!0-9]*) return 1 ;;
-    esac
-    if [ ! -r "/proc/$pid/cmdline" ]; then
-        return 1
-    fi
-    if tr '\000' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q "bootoverlay"; then
-        echo "$pid"
-        return 0
-    fi
-    return 1
+    bo_overlay_pid "$PIDFILE" 2>/dev/null
 }
 
 pid=$(overlay_pid)

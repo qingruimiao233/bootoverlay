@@ -40,17 +40,9 @@ if [ ! -r "$CONFIG" ]; then
     exit 1
 fi
 
-abilist=$(/system/bin/getprop ro.product.cpu.abilist 2>/dev/null)
-[ -n "$abilist" ] || abilist=$(/system/bin/getprop ro.product.cpu.abi 2>/dev/null)
-abi=${abilist%%,*}
-if [ -x /system/bin/app_process64 ] && { [ "$abi" = "arm64-v8a" ] || [ "$abi" = "x86_64" ]; }; then
-    APP=/system/bin/app_process64
-    LIBDIR=lib64
-else
-    APP=/system/bin/app_process32
-    [ -x "$APP" ] || APP=/system/bin/app_process
-    LIBDIR=lib
-fi
+LIB="$MODDIR/files/lib/common.sh"
+[ -r "$LIB" ] || { echo "module files are incomplete: $LIB is missing" >&2; exit 6; }
+. "$LIB"
 
 # set_key <key> <value>：存在就替换，不存在就追加
 set_key() {
@@ -64,13 +56,8 @@ set_key() {
 }
 
 run_patcher() {
-    LD_LIBRARY_PATH="/system/$LIBDIR:/system/$LIBDIR/hw:/vendor/$LIBDIR"
-    export LD_LIBRARY_PATH
-    export ANDROID_ROOT=/system
-    export ANDROID_DATA=/data
-    export CLASSPATH="$RUNTIME"
-    export NO_ADDR_COMPAT_LAYOUT_FIXUP=1
-    "$APP" /system/bin --nice-name=bootoverlay.patch bootoverlay.BootAnimPatcher \
+    bo_runtime_env "$RUNTIME"
+    "$BO_APP" /system/bin --nice-name=bootoverlay.patch bootoverlay.BootAnimPatcher \
         --module "$MODDIR" --config "$CONFIG" "$@"
 }
 

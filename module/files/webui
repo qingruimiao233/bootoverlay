@@ -19,10 +19,11 @@
 #    webui upload-end                  decode into media/<dir>/<name>
 #    webui upload-cancel               drop the pending upload
 #    webui preview [ms]                play the overlay once, in the background
+#    webui preview-frames <source>     JSON list of frames for the WebUI preview player
+#    webui import-zip <path>           copy a bootanimation.zip from the device into media/
 #    webui patch <args...>             forward to files/bootanim-patch
 #    webui patch-status                full patch status (cached for the next load)
 #    webui export-log                  copy the log into <module>/log
-#    webui playlist-get                JSON list of playlist lines
 #    webui playlist-save <base64>      replace config/playlist.conf with the decoded lines
 #    webui sources                     JSON list of dirs and bootanimation zips
 #    webui convert-webp <dir> [q]      start converting media/<dir> to <dir>_webp in background
@@ -37,6 +38,10 @@ if [ -z "$MODDIR" ]; then
 fi
 [ -n "$MODDIR" ] || MODDIR=/data/adb/modules/bootoverlay
 
+LIB="$MODDIR/files/lib/common.sh"
+[ -r "$LIB" ] || { echo "module files are incomplete: $LIB is missing" >&2; exit 9; }
+. "$LIB"
+
 CONFIG="$MODDIR/config/overlay.conf"
 MEDIA="$MODDIR/media"
 RUN="$MODDIR/run"
@@ -49,6 +54,13 @@ PATCH_CACHE="$RUN/patch-status.cache"
 PATCH_KEY="$RUN/patch-status.key"
 SNAP="$RUN/json.cache"
 PLAYLIST="$MODDIR/config/playlist.conf"
+
+# Any write below config/, media/ or run/ can change the snapshot. Deleting it is cheaper and
+# more reliable than comparing mtimes of every sub directory (a new file inside media/<dir>
+# does not touch media/ itself).
+drop_snapshot() {
+    rm -f "$SNAP" 2>/dev/null
+}
 
 # ---------------------------------------------------------------- helpers
 
@@ -108,13 +120,7 @@ screen_size() {
 }
 
 overlay_running() {
-    [ -r "$PIDFILE" ] || { printf '0'; return; }
-    pid=$(cat "$PIDFILE" 2>/dev/null)
-    case "$pid" in
-        ''|*[!0-9]*) printf '0'; return ;;
-    esac
-    [ -r "/proc/$pid/cmdline" ] || { printf '0'; return; }
-    if tr '\000' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q bootoverlay; then
+    if bo_overlay_pid "$PIDFILE" >/dev/null 2>&1; then
         printf '1'
     else
         printf '0'
@@ -258,6 +264,8 @@ media_dirs_json() {
         {
             path = $0
             sub("^" prefix, "", path)
+            gsub(/\\/, "\\\\", path)
+            gsub(/"/, "\\\"", path)
             if (!first) printf ","
             first = 0
             printf "\"%s\"", path
@@ -280,6 +288,8 @@ media_zips_json() {
             {
                 path = $0
                 sub("^" prefix, "", path)
+                gsub(/\\/, "\\\\", path)
+                gsub(/"/, "\\\"", path)
                 if (!first) printf ","
                 first = 0
                 printf "\"%s\"", path
@@ -353,7 +363,6 @@ json_body() {
     printf '"dirs":%s,' "$(media_dirs_json)"
     printf '"zips":%s,' "$(media_zips_json)"
     printf '"playlist":%s,' "$(playlist_lines_json)"
-    printf '"videos":[],'
     printf '"logPath":"%s",' "$LOG"
     printf '"config":%s' "$(config_json)"
     printf '}\n'
@@ -452,6 +461,7 @@ cmd_set() {
         fi
         printf '%s=%s\n' "$key" "$value" >> "$CONFIG" || { echo "write failed" >&2; exit 6; }
     fi
+    drop_snapshot
     echo "ok"
 }
 
@@ -602,6 +612,7 @@ cmd_media_mkdir() {
     dir=$(resolve_media_dir "${1:-}") || { echo "invalid directory name" >&2; exit 10; }
     [ -d "$dir" ] && { echo "exists" >&2; exit 14; }
     mkdir -p "$dir" || { echo "cannot create $dir" >&2; exit 15; }
+    drop_snapshot
     echo "ok"
 }
 
@@ -613,14 +624,11 @@ cmd_media_delete() {
         *) echo "refusing to delete outside media" >&2; exit 16 ;;
     esac
     rm -rf "$target" || { echo "delete failed" >&2; exit 17; }
+    drop_snapshot
     echo "ok"
 }
 
 # ---------------------------------------------------------------- playlist
-
-cmd_playlist_get() {
-    printf '{"lines":%s,"file":"%s"}\n' "$(playlist_lines_json)" "$PLAYLIST"
-}
 
 # The payload is the new playlist file content, base64 encoded. It is validated
 # line by line so a broken save cannot leave the runtime with an unreadable list.
@@ -706,9 +714,7 @@ error=%s
         echo "converter helper is missing" >&2
         exit 12
     fi
-    abilist=$(getprop ro.product.cpu.abilist 2>/dev/null)
-    [ -n "$abilist" ] || abilist=$(getprop ro.product.cpu.abi 2>/dev/null)
-    abi=${abilist%%,*}
+    abi=$(bo_abi)
     [ -n "$abi" ] || abi=arm64-v8a
     daemon="$MODDIR/files/bin/daemonize.$abi"
     logfile="$MODDIR/log/bootoverlay.log"
@@ -721,6 +727,7 @@ error=%s
         nohup /system/bin/sh "$helper" "$MODDIR" "$dir" "$target" "$quality" "$status" \
             >/dev/null 2>&1 &
     fi
+    drop_snapshot
     echo "started ${target#$MODDIR/}"
 }
 
@@ -804,6 +811,7 @@ cmd_import_zip() {
         exit 23
     fi
     size=$(wc -c < "$target" 2>/dev/null | tr -d ' ')
+    drop_snapshot
     echo "ok $size ${target#$MEDIA/}"
 }
 
@@ -866,6 +874,7 @@ cmd_upload_end() {
             fi
             ;;
     esac
+    drop_snapshot
     echo "ok $size ${target#$MEDIA/}"
 }
 
@@ -972,7 +981,6 @@ case "$action" in
         ;;
     patch-status) cmd_patch_status ;;
     export-log) cmd_export_log ;;
-    playlist-get) cmd_playlist_get ;;
     playlist-save) cmd_playlist_save "${1:-}" ;;
     sources) cmd_sources ;;
     convert-webp) cmd_convert_webp "${1:-}" "${2:-80}" ;;
@@ -980,7 +988,7 @@ case "$action" in
     reboot) cmd_reboot "${1:-}" ;;
     *)
         echo "usage: webui [json|set|media-info|frame|media-mkdir|media-delete|" \
-                "playlist-get|playlist-save|sources|convert-webp|convert-status|" \
+                "playlist-save|sources|convert-webp|convert-status|" \
             "upload-begin|upload-chunk|upload-end|upload-cancel|preview|preview-frame|" \
             "preview-frames|patch|patch-status|export-log|reboot]" >&2
         exit 2

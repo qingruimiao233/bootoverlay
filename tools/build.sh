@@ -32,7 +32,7 @@ NATIVE_OUT="$WORK/native"
 NATIVE_PREBUILT="$WORK/native-prebuilt"
 DIST="${BOOTOVERLAY_DIST_DIR:-$ROOT/dist}"
 API=26
-CFLAGS="-O2 -Wall -Wextra -Werror -fPIE -pie -fstack-protector-strong -D_FORTIFY_SOURCE=2"
+CFLAGS="-O2 -Wall -Wextra -Werror -fPIE -pie -fstack-protector-strong -D_FORTIFY_SOURCE=2 -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384"
 
 step() {
     printf '\n==> %s\n' "$1"

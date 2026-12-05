@@ -239,7 +239,9 @@ Write-Step 'Building the native helpers'
 $NativeSource = Join-Path $RepoRoot 'native\daemonize.c'
 $CompilerFlags = @(
     '-O2', '-Wall', '-Wextra', '-Werror', '-fPIE', '-pie',
-    '-fstack-protector-strong', '-D_FORTIFY_SOURCE=2'
+    '-fstack-protector-strong', '-D_FORTIFY_SOURCE=2',
+    # Android 15+ devices with 16 KB memory pages refuse 4 KB-aligned executables.
+    '-Wl,-z,max-page-size=16384', '-Wl,-z,common-page-size=16384'
 )
 foreach ($abi in $NativeTargets.Keys) {
     if ($NativeDir) {

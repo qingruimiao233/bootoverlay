@@ -8,6 +8,8 @@
   - 新增 `files/warm-cache`，在系统启动完成（`sys.boot_completed=1`）后通过 `daemonize` 在后台
     预建 `json.cache` 和 `media-info.cache`，`service.sh` 负责启动它，不阻塞开机。
 - 实测：清空缓存后运行一次 warm-cache，首次 `json` / `media-info` 都直接读缓存（0 秒级）。
+- 原生 helper（`daemonize.*`）改为 `-Wl,-z,max-page-size=16384` 编译：Android 15+ 的 16 KB
+  内存页设备（Pixel 8/9 等）也能启动，4 KB 设备不受影响。
 
 ---
 

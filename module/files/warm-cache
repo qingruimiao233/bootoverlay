@@ -11,11 +11,23 @@
 # =============================================================================
 
 MODDIR=${1:-/data/adb/modules/bootoverlay}
+LOG="$MODDIR/log/bootoverlay.log"
+
+note() {
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] warm-cache: $*" >> "$LOG" 2>/dev/null
+}
+note "start (pid $$)"
+
+# One boot logged "/system/bin/sleep: No such file or directory" while this helper started very
+# early; fall back to toybox so the wait loops still sleep instead of spinning.
+bo_pause() {
+    sleep "$1" 2>/dev/null || /system/bin/toybox sleep "$1" 2>/dev/null || true
+}
 
 i=0
 while [ "$i" -lt 60 ]; do
     [ "$(/system/bin/getprop sys.boot_completed 2>/dev/null)" = "1" ] && break
-    sleep 1
+    bo_pause 1
     i=$((i + 1))
 done
 
@@ -26,14 +38,14 @@ while [ "$i" -lt 30 ]; do
     pid=$(cat "$MODDIR/run/overlay.pid" 2>/dev/null)
     if [ -n "$pid" ] && [ -r "/proc/$pid/cmdline" ] \
             && tr '\000' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q bootoverlay; then
-        sleep 1
+        bo_pause 1
         i=$((i + 1))
         continue
     fi
     break
 done
-sleep 1
 
 BOOTOVERLAY_DIR="$MODDIR" /system/bin/sh "$MODDIR/files/webui" json >/dev/null 2>&1
 BOOTOVERLAY_DIR="$MODDIR" /system/bin/sh "$MODDIR/files/webui" media-info >/dev/null 2>&1
+note 'exit'
 exit 0

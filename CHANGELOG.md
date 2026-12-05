@@ -1,5 +1,20 @@
 # 更新日志
 
+## v1.3.9
+
+- **修复“进系统后动画卡住不退出”**：某次开机日志里绘制停在 31 帧、`canvas` 线程卡在
+  `lockHardwareCanvas`（SurfaceFlinger/GPU 还没准备好），播放列表停在第一项，冻结的叠加层
+  就一直留在系统上，只能等 5 分钟硬上限。新增渲染看门狗：
+  - 还没有任何帧时给 15 秒启动宽限；
+  - 已经出过帧后，连续 6 秒没有新帧 → 判定卡死，直接撤掉叠加层。
+  日志会写 `main: renderer stalled at N frames ... removing the overlay`。
+- 如果某机型反复出现，把「硬件加速画布」关掉（`hardware_canvas=0`）即可，软件画布不会在
+  早期 GPU 未就绪时卡住。
+- `warm-cache` 的等待循环加了 `sleep` 回退（日志里出现过一次 `/system/bin/sleep` ENOENT，
+  会让预热提前执行）。
+
+---
+
 ## v1.3.8
 
 - **开机后第一次打开 WebUI 不再等**：`json` 快照重建约 1 秒、`media-info` 扫描 2000+ 帧约 1 秒，

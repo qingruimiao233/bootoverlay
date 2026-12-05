@@ -15,7 +15,7 @@ import java.io.File;
  */
 public final class Main {
     /** Fallback when module.prop cannot be read; module.prop is the real version. */
-    public static final String VERSION = "1.3.8";
+    public static final String VERSION = "1.3.9";
 
     private static final String DEFAULT_MODULE_DIR = "/data/adb/modules/bootoverlay";
     /** Default log inside the module directory; --log can override it. */
@@ -26,6 +26,11 @@ public final class Main {
 
     /** Absolute safety net so a broken stop condition can never leave a layer on top of the UI. */
     private static final long HARD_LIFETIME_MS = 5L * 60L * 1000L;
+
+    /** A renderer that draws nothing for this long is considered stuck. */
+    private static final long RENDER_STALL_MS = 6000L;
+    /** The first frame may take a while on a cold cache or a slow GPU. */
+    private static final long RENDER_START_GRACE_MS = 15000L;
 
     private Main() {
     }
@@ -66,6 +71,8 @@ public final class Main {
         private boolean bootEndSeen;
         private long bootEndedAt;
         private long framesAtBootEnd;
+        private long watchdogFrames = -1L;
+        private long watchdogAt;
         private boolean bootanimPatchEnabled;
         private int bootanimWatchdogMs;
         private long bootCompletedAt;
@@ -386,6 +393,25 @@ public final class Main {
                 if (bootEndSeen && shouldStopAfterBoot(System.currentTimeMillis() - bootEndedAt)) {
                     beginShutdown("after_boot=" + afterBootMode + " satisfied");
                     return;
+                }
+                // Renderer watchdog: if SurfaceFlinger stalls the buffer queue (seen once when the
+                // GPU was not ready yet) the canvas thread stops drawing and a frozen overlay
+                // would stay on top of the system until the hard lifetime. Take it down instead.
+                if (!preview && controller != null && !controller.isContentFinished()) {
+                    long frames = controller.getDrawnFrames();
+                    long now = System.currentTimeMillis();
+                    if (frames != watchdogFrames) {
+                        watchdogFrames = frames;
+                        watchdogAt = now;
+                    } else if (watchdogAt > 0) {
+                        long limit = frames > 0 ? RENDER_STALL_MS : RENDER_START_GRACE_MS;
+                        if (now - watchdogAt >= limit) {
+                            Log.w("main: renderer stalled at " + frames + " frames for "
+                                    + (now - watchdogAt) + "ms, removing the overlay");
+                            beginShutdown("renderer stalled");
+                            return;
+                        }
+                    }
                 }
                 int maxDuration = config.getInt("max_duration_ms", 0, 0, 3600000);
                 if (maxDuration > 0 && elapsed >= maxDuration) {

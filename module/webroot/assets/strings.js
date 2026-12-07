@@ -123,6 +123,7 @@ window.BOOTOVERLAY_STRINGS = {
     mediaDeleteZipConfirm: '将删除 {name}（{bytes}），是否继续？',
     playlistTitle: '播放序列',
     playlistEnable: '启用播放序列',
+    playlistEnableNote: '启用后将覆盖动画来源选择',
     playlistZipNote: '标准 bootanimation.zip 需要自行在动画文件里修改帧率与比例',
     playlistEmpty: '列表为空，点“添加动画”选择一段动画',
     playlistHint: '支持标准 bootanimation.zip（desc.txt + part 分区）和 PNG 序列目录',
@@ -272,7 +273,7 @@ window.BOOTOVERLAY_STRINGS = {
     },
     'playlist.enabled': {
       title: '播放列表（playlist.enabled）',
-      body: '开启后按 config/playlist.conf 从上到下依次播放，每一项可以是标准 bootanimation.zip（desc.txt + part0/part1…）或 PNG 序列目录。\n\n每个项目单独设置：开始时机（开机同时 / 原动画结束后等待 N 毫秒）和显示时长（0 = 播完整个动画）。\n\n播放列表里的动画同样套用“图片序列”页的缩放、偏移、不透明度和亮度设置。'
+      body: '开启后将覆盖“动画来源”的选择：按 config/playlist.conf 从上到下依次播放，每一项可以是标准 bootanimation.zip（desc.txt + part0/part1…）或 PNG 序列目录。\n\n每个项目单独设置：开始时机（开机同时 / 原动画结束后等待 N 毫秒）和显示时长（0 = 播完整个动画）。\n\n播放列表里的动画同样套用“图片序列”页的缩放、偏移、不透明度和亮度设置。'
     },
     'after_boot': {
       title: '进入系统之后（after_boot）',

@@ -16,9 +16,26 @@ chmod 0755 "$MODDIR/post-fs-data.sh" "$MODDIR/service.sh" "$MODDIR/uninstall.sh"
 chmod 0755 "$MODDIR"/files/bin/daemonize.* 2>/dev/null
 chmod 0755 "$MODDIR/files/convert-webp" 2>/dev/null
 
-# Keep the previous boot's log for post-mortem debugging.
+# Keep the last few boots' logs for post-mortem debugging (bootoverlay.log.1 = the most
+# recent finished boot). Only one copy was kept before, which lost the log of a bad boot as
+# soon as the phone rebooted twice.
+if [ -f "$LOG.old" ] && [ ! -f "$LOG.1" ]; then
+    mv -f "$LOG.old" "$LOG.1" 2>/dev/null
+fi
+keep=${BOOTOVERLAY_LOG_KEEP:-4}
+case "$keep" in
+    ''|*[!0-9]*) keep=4 ;;
+esac
+[ "$keep" -ge 1 ] || keep=4
+# Drop the oldest, then shift everything up so .1 ends up being the newest finished boot.
+rm -f "$LOG.$keep" 2>/dev/null
+i=$keep
+while [ "$i" -gt 1 ]; do
+    [ -f "$LOG.$((i - 1))" ] && mv -f "$LOG.$((i - 1))" "$LOG.$i" 2>/dev/null
+    i=$((i - 1))
+done
 if [ -f "$LOG" ]; then
-    mv -f "$LOG" "$LOG.old" 2>/dev/null
+    mv -f "$LOG" "$LOG.1" 2>/dev/null
 fi
 
 abi=$(/system/bin/getprop ro.product.cpu.abilist 2>/dev/null)

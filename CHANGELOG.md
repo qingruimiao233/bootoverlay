@@ -1,5 +1,24 @@
 # 更新日志
 
+## v1.3.11
+
+- **适配 Android 17（HyperOS OS4 / API 37）**：启动器与公共 shell 库不再覆盖 `LD_LIBRARY_PATH`
+  （改为 `unset LD_LIBRARY_PATH`）。HyperOS Android 17 的 `/system/lib64/libwilhelm.so` 依赖
+  `/system_ext/lib64/libaudiocloudctrl.so`；此前把 `LD_LIBRARY_PATH` 写死成 `/system` + `/vendor`
+  路径会屏蔽默认 linker 命名空间的解析，导致 `app_process64` 一启动就报
+  `CANNOT LINK EXECUTABLE ... cannot locate symbol "_ZN14AudioCloudCtrl..."` 并退出，模块完全无法启动。
+  现在所有启动 `app_process` 的脚本（launcher、preview、bootanim-patch、convert-webp、安装时补丁）
+  统一使用系统默认命名空间配置。
+- 在 Android 17 (SDK 37, HyperOS OS4.0.3.0, Xiaomi 24069RA21C) 实测通过：SurfaceControl 图层创建、
+  Transaction、物理分辨率探测、播放与退出均正常。
+- 测试同步更新：`launcher-harness` 断言 `LD_LIBRARY_PATH` 被清除（即使父环境里有残留值）。
+- **修复播放中途被误判“渲染卡死”而提前消失**：HyperOS 开机时网络授时会把系统时钟来回拨
+  （实测一次开机日志里时间戳先回跳 10.7 秒、随后前跳 12 秒），看门狗与播放列表延时若用
+  `System.currentTimeMillis()` 会把时钟前跳误判成“渲染卡死 12 秒”而直接撤掉叠加层。
+  现在看门狗、`after_boot`、超时与播放列表延时统一改用 `System.nanoTime()` 单调时钟。
+
+---
+
 ## v1.3.10
 
 - **保留最近 4 次开机的日志**：以前只留上一份（`.old`），一次异常开机后再重启一次日志就被

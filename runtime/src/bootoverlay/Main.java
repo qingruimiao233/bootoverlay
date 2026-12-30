@@ -15,7 +15,7 @@ import java.io.File;
  */
 public final class Main {
     /** Fallback when module.prop cannot be read; module.prop is the real version. */
-    public static final String VERSION = "1.3.10";
+    public static final String VERSION = "1.3.11";
 
     private static final String DEFAULT_MODULE_DIR = "/data/adb/modules/bootoverlay";
     /** Default log inside the module directory; --log can override it. */
@@ -31,6 +31,11 @@ public final class Main {
     private static final long RENDER_STALL_MS = 6000L;
     /** The first frame may take a while on a cold cache or a slow GPU. */
     private static final long RENDER_START_GRACE_MS = 15000L;
+
+    /** Monotonic clock (ms) for durations; wall clock jumps during boot must not affect timers. */
+    static long monotonicMs() {
+        return System.nanoTime() / 1000000L;
+    }
 
     private Main() {
     }
@@ -62,6 +67,7 @@ public final class Main {
         private OverlayController controller;
         private Handler handler;
         private long startedAt;
+        private long startedMonoMs;
         private boolean stopping;
         private Runnable tickRunnable;
         private Runnable finishRunnable;
@@ -70,6 +76,7 @@ public final class Main {
         private int afterBootFrames;
         private boolean bootEndSeen;
         private long bootEndedAt;
+        private long bootEndedMonoMs;
         private long framesAtBootEnd;
         private long watchdogFrames = -1L;
         private long watchdogAt;
@@ -199,6 +206,7 @@ public final class Main {
             }
 
             startedAt = System.currentTimeMillis();
+            startedMonoMs = monotonicMs();
             // In preview mode the after_boot clock is anchored to the first frame that
             // actually reached the screen (set in tick()); anchoring it to the process start
             // cut a few frames off every preview.
@@ -321,8 +329,8 @@ public final class Main {
                 return false;
             }
             long timeout = config.getInt("bootanim_wait_timeout_ms", 20000, 0, 300000);
-            long deadline = System.currentTimeMillis() + timeout;
-            while (System.currentTimeMillis() < deadline) {
+            long deadline = monotonicMs() + timeout;
+            while (monotonicMs() < deadline) {
                 if ("running".equals(Props.get("init.svc.bootanim"))) {
                     Log.i("boot: boot animation is running");
                     return true;
@@ -362,7 +370,7 @@ public final class Main {
                 if (stopping) {
                     return;
                 }
-                long elapsed = System.currentTimeMillis() - startedAt;
+                long elapsed = monotonicMs() - startedMonoMs;
 
 
                 if (!bootEndSeen && preview && controller.getFirstFrameAt() > 0) {
@@ -376,6 +384,7 @@ public final class Main {
                 if (!bootEndSeen && isBootAnimationDone()) {
                     bootEndSeen = true;
                     bootEndedAt = System.currentTimeMillis();
+                    bootEndedMonoMs = monotonicMs();
                     framesAtBootEnd = controller.getDrawnFrames();
                     Log.i("boot: stock animation is gone after " + elapsed
                             + "ms, after_boot=" + afterBootMode
@@ -390,7 +399,7 @@ public final class Main {
                         Log.i("main: animation loops, will stop at the end of the current loop");
                     }
                 }
-                if (bootEndSeen && shouldStopAfterBoot(System.currentTimeMillis() - bootEndedAt)) {
+                if (bootEndSeen && shouldStopAfterBoot(monotonicMs() - bootEndedMonoMs)) {
                     beginShutdown("after_boot=" + afterBootMode + " satisfied");
                     return;
                 }
@@ -399,7 +408,7 @@ public final class Main {
                 // would stay on top of the system until the hard lifetime. Take it down instead.
                 if (!preview && controller != null && !controller.isContentFinished()) {
                     long frames = controller.getDrawnFrames();
-                    long now = System.currentTimeMillis();
+                    long now = monotonicMs();
                     if (frames != watchdogFrames) {
                         watchdogFrames = frames;
                         watchdogAt = now;
@@ -444,7 +453,7 @@ public final class Main {
             if (!"time".equals(afterBootMode) || afterBootMs <= 0 || handler == null) {
                 return;
             }
-            long due = bootEndedAt + afterBootMs - System.currentTimeMillis();
+            long due = afterBootMs - (monotonicMs() - bootEndedMonoMs);
             if (due < 0) {
                 due = 0;
             }
@@ -463,7 +472,8 @@ public final class Main {
             text.append("mode=").append(preview ? "preview" : "boot").append('\n');
             text.append("started=").append(startedAt).append('\n');
             text.append("ended=").append(ended).append('\n');
-            text.append("duration_ms=").append(startedAt > 0 ? ended - startedAt : 0).append('\n');
+            long durationMs = startedMonoMs > 0 ? monotonicMs() - startedMonoMs : 0;
+            text.append("duration_ms=").append(durationMs).append('\n');
             text.append("frames=").append(frames).append('\n');
             text.append("after_boot=").append(afterBootMode).append('\n');
             text.append("reason=").append(reason == null ? "" : reason).append('\n');
@@ -559,7 +569,7 @@ public final class Main {
             }
             writeStatus("ok", shutdownReason, frames);
             ensureBootAnimPatch();
-            Log.i("shutdown: done after " + (System.currentTimeMillis() - startedAt) + "ms");
+            Log.i("shutdown: done after " + (monotonicMs() - startedMonoMs) + "ms");
             Log.close();
             System.exit(0);
         }

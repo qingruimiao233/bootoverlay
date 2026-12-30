@@ -91,6 +91,11 @@ public final class OverlayController {
         startImage();
     }
 
+    /** Monotonic milliseconds so a wall clock correction during boot cannot shift delays. */
+    private static long monotonicMs() {
+        return System.nanoTime() / 1000000L;
+    }
+
     /** True when the playlist mode is active (used by Main to disable the after_boot timer). */
     public boolean isPlaylist() {
         return playlistMode;
@@ -116,7 +121,7 @@ public final class OverlayController {
     /** Called by Main once the stock boot animation disappeared. */
     public void onBootEnded() {
         if (bootEndedAt == 0) {
-            bootEndedAt = System.currentTimeMillis();
+            bootEndedAt = monotonicMs();
             Log.i("playlist: stock boot animation ended, 'after' items may start");
         }
     }
@@ -192,7 +197,7 @@ public final class OverlayController {
     }
 
     private void runPlaylist(List<PlaylistPlan.Item> items) {
-        long overlayStart = System.currentTimeMillis();
+        long overlayStart = monotonicMs();
         long previousEndedAt = 0L;
         int index = 0;
         while (playlistRunning && index < items.size()) {
@@ -209,9 +214,9 @@ public final class OverlayController {
                 while (playlistRunning && bootEndedAt == 0) {
                     sleepQuietly(50);
                 }
-                due = bootEndedAt == 0 ? System.currentTimeMillis() : bootEndedAt + item.delayMs;
+                due = bootEndedAt == 0 ? monotonicMs() : bootEndedAt + item.delayMs;
             }
-            while (playlistRunning && System.currentTimeMillis() < due) {
+            while (playlistRunning && monotonicMs() < due) {
                 sleepQuietly(20);
             }
             if (!playlistRunning) {
@@ -220,15 +225,15 @@ public final class OverlayController {
 
             CanvasPipeline pipeline = startItem(item, index);
             if (pipeline == null) {
-                previousEndedAt = System.currentTimeMillis();
+                previousEndedAt = monotonicMs();
                 index++;
                 continue;
             }
             long endAt = item.durationMs > 0
-                    ? System.currentTimeMillis() + item.durationMs : Long.MAX_VALUE;
+                    ? monotonicMs() + item.durationMs : Long.MAX_VALUE;
             boolean stopRequested = false;
             while (playlistRunning) {
-                if (System.currentTimeMillis() >= endAt) {
+                if (monotonicMs() >= endAt) {
                     break;
                 }
                 if (item.loopUntilBoot && pipeline.overlay != null) {
@@ -255,7 +260,7 @@ public final class OverlayController {
             Log.i("playlist: item " + (index + 1) + "/" + items.size() + " finished ("
                     + item.source + ", " + itemFrames + " frames)");
             pipeline.stopRenderer();
-            previousEndedAt = System.currentTimeMillis();
+            previousEndedAt = monotonicMs();
             index++;
         }
         playlistFinished = true;

@@ -39,6 +39,7 @@ sed -e "s#/system/bin/getprop#$WORK/fake/getprop#g" \
     -e "s#/system/bin/app_process#$WORK/fake/app_process#g" \
     "$LAUNCHER" > "$WORK/launcher_test.sh"
 
+export LD_LIBRARY_PATH="/data/local/fake-polluted-libs"
 export HARNESS_PROPS="$WORK/props"
 export HARNESS_RESULT="$WORK/result.txt"
 export BOOTOVERLAY_DIR="$WORK/module"
@@ -130,7 +131,8 @@ expect "passes numeric width and height" "2" "$(grep -cE '^ARG\|[0-9]{3,}$' "$WO
 expect "passes --display-id" "1" "$(grep -c '^ARG|--display-id$' "$WORK/result.txt")"
 expect "exports CLASSPATH to the jar" "1" "$(grep -c '^ENV|CLASSPATH|.*overlay.jar$' "$WORK/result.txt")"
 expect "sets NO_ADDR_COMPAT_LAYOUT_FIXUP" "1" "$(grep -c '^ENV|NO_ADDR_COMPAT_LAYOUT_FIXUP|1$' "$WORK/result.txt")"
-expect "exports LD_LIBRARY_PATH" "1" "$(grep -c '^ENV|LD_LIBRARY_PATH|/system/' "$WORK/result.txt")"
+expect "leaves LD_LIBRARY_PATH unset for the default linker namespace" "ENV|LD_LIBRARY_PATH|" \
+    "$(grep '^ENV|LD_LIBRARY_PATH|' "$WORK/result.txt")"
 expect "writes the pid file" "present" "$([ -r "$WORK/module/run/overlay.pid" ] && echo present || echo absent)"
 expect_log "logs the early start" "starting early"
 

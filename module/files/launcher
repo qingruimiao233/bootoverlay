@@ -222,8 +222,11 @@ done
 # ---------------------------------------------------------------- start the runtime
 log "starting runtime: app=$APP abi=$abi screen=${FB_WIDTH}x${FB_HEIGHT} displayId=$DISPLAY_ID"
 
-LD_LIBRARY_PATH="/system/$LIBDIR:/system/$LIBDIR/hw:/vendor/$LIBDIR:/vendor/$LIBDIR/egl:/vendor/$LIBDIR/hw"
-export LD_LIBRARY_PATH
+# Do NOT override LD_LIBRARY_PATH: /system/bin/app_process64 is a platform binary and its
+# linker namespace (/linkerconfig/ld.config.txt) already knows where system_ext / product / odm
+# libraries live. Overriding LD_LIBRARY_PATH with /system+/vendor paths broke Android 17
+# HyperOS, where libwilhelm.so depends on libaudiocloudctrl.so in /system_ext/lib64.
+unset LD_LIBRARY_PATH
 export ANDROID_ROOT=/system
 export ANDROID_DATA=/data
 export CLASSPATH="$RUNTIME"

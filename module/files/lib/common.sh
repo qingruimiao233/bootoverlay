@@ -40,8 +40,10 @@ bo_runtime_env() {
     fi
     BO_APP=$bo_app
     BO_LIBDIR=$bo_libdir
-    LD_LIBRARY_PATH="/system/$bo_libdir:/system/$bo_libdir/hw:/vendor/$bo_libdir:/vendor/$bo_libdir/egl:/vendor/$bo_libdir/hw"
-    export LD_LIBRARY_PATH
+    # Keep the default linker namespace (see launcher): overriding LD_LIBRARY_PATH prevents
+    # /system/lib64/libwilhelm.so from finding /system_ext/lib64/libaudiocloudctrl.so on
+    # HyperOS Android 17.
+    unset LD_LIBRARY_PATH
     export ANDROID_ROOT=/system
     export ANDROID_DATA=/data
     export CLASSPATH="$bo_jar"

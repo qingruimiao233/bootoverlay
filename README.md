@@ -27,6 +27,7 @@
 - 现已测试设备
 ```
 Android 16 / HyperOS 3，1220x2712，设备代号peridot / 红米turbo3
+Android 17 / HyperOS 4，1220x2712，设备代号peridot / 红米turbo3
 Android 16 / lineage 23，720x1280，设备代号G8441 / 索尼 Xperia XZ1 Compact
 Android 15 / OriginOS 5，2640x1216，设备代号V2419A / vivo X200 Pro mini
 ```
